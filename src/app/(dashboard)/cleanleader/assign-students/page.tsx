@@ -22,17 +22,19 @@ export default async function CleanLeaderAssignStudentsPage({
 
   if (!profile || profile.role !== 'cleanleader') redirect('/');
 
-  // 1. Fetch dates, places, students, and class leaders concurrently
-  const [datesRes, placesRes, studentsRes, classLeadersRes] = await Promise.all([
+  // 1. Fetch dates, places, students, class leaders, and historical assignments concurrently
+  const [datesRes, placesRes, studentsRes, classLeadersRes, allAssignmentsRes] = await Promise.all([
     supabase.from('cleaning_dates').select('id, date').order('date', { ascending: false }),
     supabase.from('cleaning_places').select('id, name, block, count, floor').order('name'),
     supabase.from('students').select('cicno, name, class, is_exceptional').order('name'),
-    supabase.from('profiles').select('designation').eq('role', 'classleader')
+    supabase.from('profiles').select('designation').eq('role', 'classleader'),
+    supabase.from('student_cleaning_assignments').select('student_cicno, date_id')
   ]);
 
   const dates = datesRes.data || [];
   const places = placesRes.data || [];
   const students = studentsRes.data || [];
+  const allHistoricalAssignments = allAssignmentsRes.data || [];
   
   // Combine classes from profiles and students
   const classLeaderClasses = classLeadersRes.data?.map(c => c.designation).filter(Boolean) || [];
@@ -67,6 +69,7 @@ export default async function CleanLeaderAssignStudentsPage({
       classAssignments={classAssignments}
       studentAssignments={studentAssignments}
       studentStatuses={studentStatuses}
+      allHistoricalAssignments={allHistoricalAssignments}
     />
   );
 }

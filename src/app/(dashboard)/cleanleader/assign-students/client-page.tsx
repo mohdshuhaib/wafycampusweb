@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Calendar, Brush, Users, Filter, X, UserCheck, AlertCircle } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { Calendar, Brush, Users, Filter, X, UserCheck, AlertCircle, RotateCcw, Zap, Sparkles, Check } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import { useToast } from '@/components/ui/toast-provider';
 import { Select } from '@/components/ui/select';
+import { computeClassRotations, RawAssignment, StudentDutyInfo } from '@/utils/cleaning-rotation';
 
 type DateRow = { id: string; date: string };
 type Place = { id: string; name: string; block: string; count: number; floor?: string };
@@ -22,7 +23,8 @@ export default function CleanLeaderAssignStudentsClient({
   students,
   classAssignments,
   studentAssignments,
-  studentStatuses
+  studentStatuses,
+  allHistoricalAssignments = []
 }: {
   dates: DateRow[];
   currentDateId: string;
@@ -32,6 +34,7 @@ export default function CleanLeaderAssignStudentsClient({
   classAssignments: ClassAssignment[];
   studentAssignments: StudentAssignment[];
   studentStatuses: StudentStatus[];
+  allHistoricalAssignments?: RawAssignment[];
 }) {
   const router = useRouter();
   const supabase = createClient();
@@ -40,6 +43,7 @@ export default function CleanLeaderAssignStudentsClient({
   const [selectedClass, setSelectedClass] = useState<string>('All');
   const [localAssignments, setLocalAssignments] = useState<StudentAssignment[]>(studentAssignments);
   const [localStatuses, setLocalStatuses] = useState<StudentStatus[]>(studentStatuses);
+  const [isAutoAssigning, setIsAutoAssigning] = useState<string | null>(null);
 
   useEffect(() => {
     setLocalAssignments(studentAssignments);
@@ -48,6 +52,18 @@ export default function CleanLeaderAssignStudentsClient({
   useEffect(() => {
     setLocalStatuses(studentStatuses);
   }, [studentStatuses]);
+
+  // Compute fair rotation data for all students and classes
+  const rotationData = useMemo(() => {
+    return computeClassRotations({
+      students,
+      allAssignments: allHistoricalAssignments,
+      allDates: dates,
+      currentDateId,
+      currentAssignments: localAssignments,
+      currentStatuses: localStatuses
+    });
+  }, [students, allHistoricalAssignments, dates, currentDateId, localAssignments, localStatuses]);
 
   // Date selection change
   const handleDateChange = (dateId: string) => {
@@ -171,6 +187,48 @@ export default function CleanLeaderAssignStudentsClient({
     }
   };
 
+  // Instant 1-click Auto-Fill Next in Turn students (Strict Option 1 fairness)
+  const handleAutoFillNextInTurn = async (placeId: string, toAssign: StudentDutyInfo[]) => {
+    if (toAssign.length === 0) return;
+    setIsAutoAssigning(placeId);
+
+    const tempRecords: StudentAssignment[] = toAssign.map(s => ({
+      id: 'temp-' + s.cicno + '-' + Date.now(),
+      place_id: placeId,
+      student_cicno: s.cicno,
+      is_cleaned: false
+    }));
+
+    // Optimistic addition
+    setLocalAssignments(prev => [...prev, ...tempRecords]);
+
+    const inserts = toAssign.map(s => ({
+      date_id: currentDateId,
+      place_id: placeId,
+      student_cicno: s.cicno
+    }));
+
+    const { data, error } = await supabase
+      .from('student_cleaning_assignments')
+      .insert(inserts)
+      .select();
+
+    if (error) {
+      toast.error(error.message || 'Auto-assign failed');
+      const assignedCicnos = new Set(toAssign.map(s => s.cicno));
+      setLocalAssignments(prev => prev.filter(a => !(a.place_id === placeId && assignedCicnos.has(a.student_cicno))));
+    } else {
+      toast.success(`Auto-assigned ${toAssign.length} students (Next in Turn: ${toAssign.map(s => s.name).join(', ')})`);
+      if (data) {
+        setLocalAssignments(prev => {
+          const withoutTemps = prev.filter(a => !a.id.startsWith('temp-'));
+          return [...withoutTemps, ...data];
+        });
+      }
+    }
+    setIsAutoAssigning(null);
+  };
+
   if (!currentDateId) {
     return (
       <div className="p-8 text-center bg-muted/30 rounded-md border border-dashed border-border">
@@ -203,9 +261,24 @@ export default function CleanLeaderAssignStudentsClient({
   };
 
   // Filter students for attendance panel (if a specific class is selected)
-  const attendanceStudents = selectedClass === 'All' 
-    ? [] 
-    : students.filter(s => s.class === selectedClass);
+  const classSummary = selectedClass !== 'All' ? rotationData.getClassSummary(selectedClass) : null;
+  const attendanceStudents = useMemo(() => {
+    if (selectedClass === 'All') return [];
+    const classList = students.filter(s => s.class === selectedClass);
+    if (!classSummary) return classList;
+    // Map CIC to duty info turnOrder
+    const rankMap = new Map<string, number>();
+    classSummary.turnQueue.forEach(s => rankMap.set(s.cicno, s.turnOrder));
+    return [...classList].sort((a, b) => {
+      // Exceptional at the end
+      if (a.is_exceptional && !b.is_exceptional) return 1;
+      if (!a.is_exceptional && b.is_exceptional) return -1;
+      const rankA = rankMap.get(a.cicno) ?? 9999;
+      const rankB = rankMap.get(b.cicno) ?? 9999;
+      if (rankA !== rankB) return rankA - rankB;
+      return a.cicno.localeCompare(b.cicno);
+    });
+  }, [selectedClass, students, classSummary]);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -311,6 +384,18 @@ export default function CleanLeaderAssignStudentsClient({
                   return true;
                 });
 
+                // Sort eligible students by fair Turn Queue (Option 1)
+                const sortedEligibleStudents = [...eligibleStudents].sort((a, b) => {
+                  const infoA = rotationData.studentDutyMap.get(a.cicno);
+                  const infoB = rotationData.studentDutyMap.get(b.cicno);
+                  return (infoA?.turnOrder || 999) - (infoB?.turnOrder || 999);
+                });
+
+                // Next in turn students for 1-click auto-fill
+                const nextInTurn = assignedClassName
+                  ? rotationData.getNextInTurnStudents(assignedClassName, needsMore)
+                  : [];
+
                 return (
                   <div 
                     key={place.id} 
@@ -345,6 +430,7 @@ export default function CleanLeaderAssignStudentsClient({
                         ) : (
                           assignedHere.map(a => {
                             const student = students.find(s => s.cicno === a.student_cicno);
+                            const info = student ? rotationData.studentDutyMap.get(student.cicno) : undefined;
                             return (
                               <div 
                                 key={a.id} 
@@ -354,6 +440,11 @@ export default function CleanLeaderAssignStudentsClient({
                                   <span className="font-bold text-foreground uppercase">{student?.name || a.student_cicno}</span>
                                   {student && (
                                     <span className="ml-1.5 text-[10px] text-muted-foreground">({student.class})</span>
+                                  )}
+                                  {info && (
+                                    <span className="ml-2 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                                      #{info.turnOrder} in Turn
+                                    </span>
                                   )}
                                 </div>
                                 <button 
@@ -370,20 +461,40 @@ export default function CleanLeaderAssignStudentsClient({
                       </div>
                     </div>
 
-                    {/* Student Assignment Dropdown */}
+                    {/* Student Assignment: Auto-Fill & Dropdown */}
                     {needsMore > 0 && (
-                      <div className="pt-2 border-t border-border mt-auto">
-                        {eligibleStudents.length > 0 ? (
+                      <div className="pt-2 border-t border-border mt-auto space-y-2">
+                        {/* 1-Click Auto-Fill Next in Turn Button */}
+                        {nextInTurn.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={isAutoAssigning === place.id}
+                            onClick={() => handleAutoFillNextInTurn(place.id, nextInTurn)}
+                            className="w-full py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer"
+                            title={`Auto-fill next in turn: ${nextInTurn.map(s => s.name).join(', ')}`}
+                          >
+                            <Zap className="w-3.5 h-3.5 fill-current" />
+                            <span>{isAutoAssigning === place.id ? 'Assigning...' : `⚡ Auto-Fill Next in Turn (${nextInTurn.length})`}</span>
+                          </button>
+                        )}
+
+                        {sortedEligibleStudents.length > 0 ? (
                           <Select 
                             value=""
                             onChange={(cicno) => {
                               if (cicno) handleAssign(cicno, place.id);
                             }}
                             placeholder={assignedClassName ? `Assign ${assignedClassName} student...` : "Assign student..."}
-                            options={eligibleStudents.map(s => ({
-                              value: s.cicno,
-                              label: `${s.name.toUpperCase()} (${s.cicno})`
-                            }))}
+                            options={sortedEligibleStudents.map(s => {
+                              const info = rotationData.studentDutyMap.get(s.cicno);
+                              const isDue = info?.turnStatus === 'due';
+                              return {
+                                value: s.cicno,
+                                label: isDue
+                                  ? `🟢 #${info?.turnOrder || ''} ${s.name.toUpperCase()} (${s.cicno}) • Next in Turn (${info?.historyCount || 0} past)`
+                                  : `⚪ #${info?.turnOrder || ''} ${s.name.toUpperCase()} (${s.cicno}) • Turn Done (${info?.historyCount || 0} past)`
+                              };
+                            })}
                           />
                         ) : (
                           <p className="text-[11px] text-amber-600 dark:text-amber-400">
@@ -409,6 +520,20 @@ export default function CleanLeaderAssignStudentsClient({
               <span>Attendance ({selectedClass})</span>
             </h2>
 
+            {classSummary && (
+              <div className="bg-primary/5 border border-primary/20 rounded-lg p-3 text-xs flex items-center justify-between">
+                <div>
+                  <span className="font-semibold text-primary">Turn Cycle {classSummary.currentCycle}</span>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    {classSummary.pendingInCycle} pending turn &bull; {classSummary.completedInCycle} finished this cycle
+                  </p>
+                </div>
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                  {classSummary.eligibleStudents} Eligible
+                </span>
+              </div>
+            )}
+
             <div className="bg-card text-card-foreground border border-border rounded-lg p-4 shadow-xs">
               {attendanceStudents.length === 0 ? (
                 <p className="text-xs text-muted-foreground text-center py-4">No students enrolled in {selectedClass}.</p>
@@ -417,6 +542,7 @@ export default function CleanLeaderAssignStudentsClient({
                   {attendanceStudents.map(s => {
                     const status = getStudentStatus(s.cicno);
                     const isAssigned = localAssignments.some(a => a.student_cicno === s.cicno);
+                    const dutyInfo = classSummary?.turnQueue.find(q => q.cicno === s.cicno);
 
                     return (
                       <div 
@@ -427,9 +553,9 @@ export default function CleanLeaderAssignStudentsClient({
                             : 'bg-muted/30 border-border'
                         }`}
                       >
-                        <div className="flex justify-between items-start">
-                          <div>
-                            <p className={`font-bold uppercase ${s.is_exceptional ? 'text-muted-foreground' : 'text-foreground'}`}>
+                        <div className="flex justify-between items-start gap-1">
+                          <div className="min-w-0">
+                            <p className={`font-bold uppercase truncate ${s.is_exceptional ? 'text-muted-foreground' : 'text-foreground'}`}>
                               {s.name}
                               {s.is_exceptional && (
                                 <span className="ml-1.5 text-[10px] bg-accent text-accent-foreground px-1.5 py-0.2 rounded-sm font-semibold">
@@ -437,10 +563,21 @@ export default function CleanLeaderAssignStudentsClient({
                                 </span>
                               )}
                             </p>
-                            <p className="text-[11px] text-muted-foreground">CIC: {s.cicno}</p>
+                            <div className="flex items-center gap-2 mt-0.5">
+                              <span className="text-[11px] text-muted-foreground">CIC: {s.cicno}</span>
+                              {dutyInfo && !s.is_exceptional && (
+                                <span className={`text-[10px] font-medium px-1.5 py-0.2 rounded-sm ${
+                                  dutyInfo.turnStatus === 'due'
+                                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold'
+                                    : 'bg-muted text-muted-foreground'
+                                }`}>
+                                  #{dutyInfo.turnOrder} {dutyInfo.turnStatus === 'due' ? 'Next in Turn' : `Done (${dutyInfo.historyCount})`}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           {isAssigned && (
-                            <span className="text-[10px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded-sm">
+                            <span className="shrink-0 text-[10px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded-sm">
                               Assigned
                             </span>
                           )}

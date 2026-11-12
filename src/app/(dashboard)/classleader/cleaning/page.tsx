@@ -29,13 +29,13 @@ export default async function ClassCleaningPage() {
     .single();
 
   if (!latestDate) {
-    return <ClassCleaningClient dateId="" dateStr="" userClass={userClass} students={[]} places={[]} assignments={[]} statuses={[]} />;
+    return <ClassCleaningClient dateId="" dateStr="" userClass={userClass} students={[]} places={[]} assignments={[]} statuses={[]} allHistoricalAssignments={[]} allDates={[]} />;
   }
 
   // Get students of this class
   const { data: students } = await supabase
     .from('students')
-    .select('cicno, name, is_exceptional')
+    .select('cicno, name, class, is_exceptional')
     .eq('class', userClass)
     .order('name');
 
@@ -57,19 +57,30 @@ export default async function ClassCleaningPage() {
     places = pData || [];
   }
 
-  // Get student statuses for this class and date
+  // Get student statuses, current assignments, all historical assignments, and all dates for turn queue calculation
   const studentCicnos = students?.map(s => s.cicno) || [];
   let statuses: any[] = [];
   let assignments: any[] = [];
+  let allHistoricalAssignments: any[] = [];
+  let allDates: any[] = [];
 
-  if (studentCicnos.length > 0) {
-    const [statusReq, assignReq] = await Promise.all([
-      supabase.from('student_statuses').select('*').eq('date_id', latestDate.id).in('student_cicno', studentCicnos),
-      supabase.from('student_cleaning_assignments').select('*').eq('date_id', latestDate.id).in('student_cicno', studentCicnos)
-    ]);
-    statuses = statusReq.data || [];
-    assignments = assignReq.data || [];
-  }
+  const [datesReq, statusReq, assignReq, historyReq] = await Promise.all([
+    supabase.from('cleaning_dates').select('id, date').order('date', { ascending: false }),
+    studentCicnos.length > 0
+      ? supabase.from('student_statuses').select('*').eq('date_id', latestDate.id).in('student_cicno', studentCicnos)
+      : Promise.resolve({ data: [] }),
+    studentCicnos.length > 0
+      ? supabase.from('student_cleaning_assignments').select('*').eq('date_id', latestDate.id).in('student_cicno', studentCicnos)
+      : Promise.resolve({ data: [] }),
+    studentCicnos.length > 0
+      ? supabase.from('student_cleaning_assignments').select('student_cicno, date_id').in('student_cicno', studentCicnos)
+      : Promise.resolve({ data: [] })
+  ]);
+
+  allDates = datesReq.data || [];
+  statuses = statusReq.data || [];
+  assignments = assignReq.data || [];
+  allHistoricalAssignments = historyReq.data || [];
 
   return (
     <ClassCleaningClient 
@@ -80,6 +91,8 @@ export default async function ClassCleaningPage() {
       places={places}
       assignments={assignments}
       statuses={statuses}
+      allHistoricalAssignments={allHistoricalAssignments}
+      allDates={allDates}
     />
   );
 }

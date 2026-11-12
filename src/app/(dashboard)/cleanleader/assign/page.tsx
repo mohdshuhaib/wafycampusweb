@@ -38,13 +38,15 @@ export default async function AssignPlacesPage({ searchParams }: { searchParams:
     assignments = cAssignments || [];
   }
 
-  // 4. Fetch available classes & student counts
-  const [classLeadersRes, studentsRes] = await Promise.all([
+  // 4. Fetch available classes & student records
+  const [classLeadersRes, studentsRes, allAssignmentsRes] = await Promise.all([
     supabase.from('profiles').select('designation').eq('role', 'classleader'),
-    supabase.from('students').select('class, is_exceptional')
+    supabase.from('students').select('cicno, name, class, is_exceptional').order('name'),
+    supabase.from('student_cleaning_assignments').select('student_cicno, date_id')
   ]);
 
   const students = studentsRes.data || [];
+  const allHistoricalAssignments = allAssignmentsRes.data || [];
   const classLeaderClasses = classLeadersRes.data?.map(c => c.designation).filter(Boolean) || [];
   const studentClasses = students.map(s => s.class).filter(Boolean);
   const classes = Array.from(new Set([...classLeaderClasses, ...studentClasses])).sort();
@@ -82,6 +84,8 @@ export default async function AssignPlacesPage({ searchParams }: { searchParams:
       classes={classes}
       classStudentCounts={classStudentCounts}
       studentAssignmentsCounts={studentAssignmentsCounts}
+      students={students}
+      allHistoricalAssignments={allHistoricalAssignments}
     />
   );
 }
