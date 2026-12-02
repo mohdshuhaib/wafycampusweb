@@ -189,3 +189,27 @@
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
+
+.font-tajawal {
+  font-family: var(--font-tajawal), "Tajawal", sans-serif;
+}
+
+@media print {
+  @page {
+    size: landscape;
+    margin: 8mm;
+  }
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: white !important;
+    color: black !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  main {
+    margin-left: 0 !important;
+    padding: 0 !important;
+  }
+}

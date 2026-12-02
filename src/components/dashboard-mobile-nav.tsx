@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Menu, X, LayoutDashboard, Brush, Users, Settings, ClipboardList, BarChart3, CheckSquare, StarOff, UserCheck, Calendar } from 'lucide-react';
+import { Menu, X, LayoutDashboard, Brush, Users, Settings, ClipboardList, BarChart3, CheckSquare, StarOff, UserCheck, Calendar, TableProperties } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 
 export function DashboardMobileNav({ role }: { role: 'clgleader' | 'classleader' | 'cleanleader' | 'eduleader' }) {
@@ -14,6 +14,7 @@ export function DashboardMobileNav({ role }: { role: 'clgleader' | 'classleader'
     items = [
       { name: 'Dashboard', href: '/eduleader/dashboard', icon: LayoutDashboard },
       { name: 'Wafy Calendar', href: '/eduleader/calendar', icon: Calendar },
+      { name: 'Time Table', href: '/eduleader/timetable', icon: TableProperties },
       { name: 'Manage Students', href: '/eduleader/students', icon: Users },
     ];
   } else if (role === 'clgleader') {

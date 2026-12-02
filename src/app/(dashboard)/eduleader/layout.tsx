@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, Calendar, School, Users, Home } from 'lucide-react';
+import { LayoutDashboard, Calendar, School, Users, Home, TableProperties } from 'lucide-react';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { MobileTopNav } from '@/components/mobile-top-nav';
 import { DashboardMobileNav } from '@/components/dashboard-mobile-nav';
@@ -18,6 +18,7 @@ export default function EduLeaderLayout({
   const navItems = [
     { name: 'Dashboard', href: '/eduleader/dashboard', icon: LayoutDashboard },
     { name: 'Wafy Calendar', href: '/eduleader/calendar', icon: Calendar },
+    { name: 'Time Table', href: '/eduleader/timetable', icon: TableProperties },
     { name: 'Manage Students', href: '/eduleader/students', icon: Users },
   ];
 
