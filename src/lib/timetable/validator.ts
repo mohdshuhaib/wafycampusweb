@@ -2,6 +2,8 @@ import {
   DEFAULT_CLASSES,
   PERIOD_NUMBERS,
   getSubjectTargetClasses,
+  isConsecutiveAllowed,
+  isFlexibleComSubject,
 } from './constants';
 import {
   DayCode,
@@ -53,8 +55,19 @@ export function validateTimetableGrid(
   const subjectByCode = new Map(subjects.map((s) => [s.code, s]));
   const usthadByCode = new Map(usthads.map((u) => [u.code, u]));
 
-  // Track scheduled counts per subject (counting shared COM/mixed slot once per slot)
+  // Check if the grid has any scheduled period yet (skip empty_slot warnings on a completely blank grid)
+  const hasAnyScheduled = daysOrder.some((d) =>
+    PERIOD_NUMBERS.some((p) => {
+      const r = grid[`${d}-${p}`];
+      return r && allClasses.some((c) => Boolean(r[c]?.subjectCode));
+    })
+  );
+
+  // Track scheduled counts per subject
+  // For normal COM/mixed subjects: count once per slot.
+  // For flexible COM subjects (e.g. B4-PG18, B4-PG19): count per-class occurrences / targetClasses.length.
   const scheduledMap = new Map<string, number>();
+  const flexibleClassCounts = new Map<string, number>();
 
   for (const day of daysOrder) {
     // Track distinct slots taught by each usthad on this day
@@ -76,7 +89,18 @@ export function validateTimetableGrid(
 
       for (const cls of allClasses) {
         const cell = row[cls];
-        if (!cell || !cell.subjectCode) continue;
+        if (!cell || !cell.subjectCode) {
+          if (hasAnyScheduled) {
+            addIssue({
+              type: 'empty_slot',
+              severity: 'warning',
+              slotKey,
+              className: cls,
+              message: `${cls} (${slotKey}): Empty period (no subject/usthad assigned).`,
+            });
+          }
+          continue;
+        }
 
         const subj = subjectByCode.get(cell.subjectCode);
         if (!subjectsInSlot.has(cell.subjectCode)) {
@@ -117,10 +141,10 @@ export function validateTimetableGrid(
           if (usthad && usthad.availability[slotKey] === false) {
             addIssue({
               type: 'unavailable',
-              severity: 'warning',
+              severity: 'error',
               slotKey,
               className: cls,
-              message: `${cls} (${slotKey}): Usthad ${tCode} is marked unavailable (NO) at ${slotKey}.`,
+              message: `${cls} (${slotKey}): Usthad ${tCode} is NOT available (NO) at ${slotKey}.`,
             });
           }
         }
@@ -155,10 +179,20 @@ export function validateTimetableGrid(
 
       // Check Common / Mixed subject completeness
       for (const [subjCode, presentClasses] of subjectsInSlot.entries()) {
-        scheduledMap.set(subjCode, (scheduledMap.get(subjCode) || 0) + 1);
         const subj = subjectByCode.get(subjCode);
-        if (!subj) continue;
+        if (!subj) {
+          scheduledMap.set(subjCode, (scheduledMap.get(subjCode) || 0) + 1);
+          continue;
+        }
         const targetClasses = getSubjectTargetClasses(subj, allClasses);
+        if (isFlexibleComSubject(subj) && targetClasses.length > 1) {
+          flexibleClassCounts.set(
+            subjCode,
+            (flexibleClassCounts.get(subjCode) || 0) + presentClasses.length
+          );
+          continue;
+        }
+        scheduledMap.set(subjCode, (scheduledMap.get(subjCode) || 0) + 1);
         if (targetClasses.length > 1) {
           const missing = targetClasses.filter((c) => !presentClasses.includes(c));
           if (missing.length > 0) {
@@ -176,9 +210,10 @@ export function validateTimetableGrid(
       }
     }
 
-    // Check Consecutive Usthad in each class on this day
+    // Check Consecutive Usthad in each class on this day (ignoring big-break transitions)
     for (const cls of allClasses) {
       for (let p = 1; p < 8; p++) {
+        if (isConsecutiveAllowed(day, p)) continue;
         const slotA = `${day}-${p}`;
         const slotB = `${day}-${p + 1}`;
         const cellA = grid[slotA]?.[cls];
@@ -216,11 +251,19 @@ export function validateTimetableGrid(
     }
   }
 
-  const subjectCounts: SubjectScheduleCount[] = semSubjects.map((s) => ({
-    subject: s,
-    scheduled: scheduledMap.get(s.code) || 0,
-    required: s.period_week,
-  }));
+  const subjectCounts: SubjectScheduleCount[] = semSubjects.map((s) => {
+    const targetClasses = getSubjectTargetClasses(s, allClasses);
+    let scheduled = scheduledMap.get(s.code) || 0;
+    if (isFlexibleComSubject(s) && targetClasses.length > 1) {
+      const totalClassPeriods = flexibleClassCounts.get(s.code) || 0;
+      scheduled = Math.round((totalClassPeriods / targetClasses.length) * 10) / 10;
+    }
+    return {
+      subject: s,
+      scheduled,
+      required: s.period_week,
+    };
+  });
 
   return {
     issues,

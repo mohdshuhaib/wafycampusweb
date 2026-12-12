@@ -15,6 +15,14 @@ export const DAY_NAMES: Record<DayCode, string> = {
 export const PG1_CLASSES = ['KVS 1', 'AQD 1', 'MUL 1', 'USR 1', 'LUG 1', 'HLR 1'];
 export const PG2_CLASSES = ['KVS 2', 'AQD 2', 'MUL 2', 'USR 2', 'LUG 2', 'HLR 2'];
 export const DEFAULT_CLASSES = [...PG1_CLASSES, ...PG2_CLASSES];
+export const PAIRED_CLASSES = [
+  'KVS 1', 'KVS 2',
+  'AQD 1', 'AQD 2',
+  'MUL 1', 'MUL 2',
+  'USR 1', 'USR 2',
+  'LUG 1', 'LUG 2',
+  'HLR 1', 'HLR 2',
+];
 
 export type ScheduleRow =
   | { kind: 'period'; period: number; time: string }
@@ -33,6 +41,51 @@ export const SCHEDULE_ROWS: ScheduleRow[] = [
   { kind: 'break', label: 'Prayer & Lunch', time: '01:15 - 02:15' },
   { kind: 'period', period: 8, time: '02:15 - 03:00' },
 ];
+
+export const FRIDAY_SCHEDULE_ROWS: ScheduleRow[] = [
+  { kind: 'period', period: 1, time: '06:30 - 07:10' },
+  { kind: 'period', period: 2, time: '07:10 - 07:50' },
+  { kind: 'period', period: 3, time: '07:50 - 08:30' },
+  { kind: 'period', period: 4, time: '08:30 - 09:10' },
+  { kind: 'break', label: 'Breakfast', time: '09:10 - 10:00' },
+  { kind: 'period', period: 5, time: '10:00 - 10:40' },
+  { kind: 'break', label: 'Interval', time: '11:30 - 11:45' },
+  { kind: 'period', period: 6, time: '10:40 - 11:20' },
+  { kind: 'period', period: 7, time: '11:20 - 12:00' },
+  { kind: 'break', label: 'Prayer & Lunch', time: '12:00 - 02:15' },
+  { kind: 'period', period: 8, time: '02:15 - 03:00' },
+];
+
+export function getScheduleRowsForDay(day: DayCode): ScheduleRow[] {
+  return day === 'FRI' ? FRIDAY_SCHEDULE_ROWS : SCHEDULE_ROWS;
+}
+
+/**
+ * Common (COM) subjects that may be scheduled per-class / in split groups
+ * rather than simultaneously across all 6 classes of a year, as long as
+ * every class receives the full period_week count.
+ */
+export const FLEXIBLE_COM_CODES = new Set(['B4-PG18', 'B4-PG19']);
+
+export function isFlexibleComSubject(subject: Subject): boolean {
+  const t = (subject.teacher_short || '').trim().toUpperCase();
+  return (
+    FLEXIBLE_COM_CODES.has(subject.code.toUpperCase()) ||
+    t === 'UNQ' ||
+    t === 'RIS'
+  );
+}
+
+/**
+ * Returns true if consecutive periods p and p+1 are separated by a big break
+ * (Breakfast / Lunch) or explicitly allowed (4->5 and 7->8, plus 3->4 on Mon-Thu/Sat).
+ */
+export function isConsecutiveAllowed(day: DayCode, period: number): boolean {
+  if (period === 7) return true; // 7 -> 8 has Prayer & Lunch break on all days
+  if (period === 4 && day === 'FRI') return true; // 4 -> 5 has Breakfast on Friday
+  if (period === 3 && day !== 'FRI') return true; // 3 -> 4 has Breakfast on Mon-Thu & Sat
+  return false;
+}
 
 export const PERIOD_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8];
 

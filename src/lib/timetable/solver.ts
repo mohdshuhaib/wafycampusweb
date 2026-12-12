@@ -2,6 +2,8 @@ import {
   DEFAULT_CLASSES,
   PERIOD_NUMBERS,
   getSubjectTargetClasses,
+  isConsecutiveAllowed,
+  isFlexibleComSubject,
   parseTeacherShort,
 } from './constants';
 import { DayCode, Subject, TimetableGrid, Usthad } from './types';
@@ -57,45 +59,55 @@ function buildTasks(
   for (const subj of activeSubjects) {
     const targetClasses = getSubjectTargetClasses(subj, allClasses);
     if (targetClasses.length === 0) continue;
-    const groupKey = [...targetClasses].sort().join('|');
+
+    // Flexible COM subjects (e.g. B4-PG18, B4-PG19) are expanded per-class
+    // so they can be scheduled in subsets (e.g. 3 classes at a time) while keeping exact per-class counts.
+    const classGroups =
+      isFlexibleComSubject(subj) && targetClasses.length > 1
+        ? targetClasses.map((c) => [c])
+        : [targetClasses];
 
     const allocs = parseTeacherShort(subj.teacher_short, subj.period_week);
-    if (allocs.length === 0) {
-      for (let i = 0; i < subj.period_week; i++) {
-        tasks.push({
-          id: nextId++,
-          subject: subj,
-          targetClasses,
-          teacherCode: '',
-          groupKey,
-          slotIdx: -1,
-        });
-      }
-    } else {
-      const expanded: string[] = [];
-      const flexible: string[] = [];
-      for (const a of allocs) {
-        if (a.count > 0) {
-          for (let i = 0; i < a.count; i++) expanded.push(a.code);
-        } else {
-          flexible.push(a.code);
+
+    for (const grp of classGroups) {
+      const groupKey = [...grp].sort().join('|');
+      if (allocs.length === 0) {
+        for (let i = 0; i < subj.period_week; i++) {
+          tasks.push({
+            id: nextId++,
+            subject: subj,
+            targetClasses: grp,
+            teacherCode: '',
+            groupKey,
+            slotIdx: -1,
+          });
         }
-      }
-      let idx = 0;
-      while (expanded.length < subj.period_week && flexible.length > 0) {
-        expanded.push(flexible[idx % flexible.length]);
-        idx++;
-      }
-      const finalTeachers = shuffle(expanded.slice(0, subj.period_week), rng);
-      for (let i = 0; i < subj.period_week; i++) {
-        tasks.push({
-          id: nextId++,
-          subject: subj,
-          targetClasses,
-          teacherCode: finalTeachers[i] ?? allocs[0]?.code ?? '',
-          groupKey,
-          slotIdx: -1,
-        });
+      } else {
+        const expanded: string[] = [];
+        const flexible: string[] = [];
+        for (const a of allocs) {
+          if (a.count > 0) {
+            for (let i = 0; i < a.count; i++) expanded.push(a.code);
+          } else {
+            flexible.push(a.code);
+          }
+        }
+        let idx = 0;
+        while (expanded.length < subj.period_week && flexible.length > 0) {
+          expanded.push(flexible[idx % flexible.length]);
+          idx++;
+        }
+        const finalTeachers = shuffle(expanded.slice(0, subj.period_week), rng);
+        for (let i = 0; i < subj.period_week; i++) {
+          tasks.push({
+            id: nextId++,
+            subject: subj,
+            targetClasses: grp,
+            teacherCode: finalTeachers[i] ?? allocs[0]?.code ?? '',
+            groupKey,
+            slotIdx: -1,
+          });
+        }
       }
     }
   }
@@ -192,38 +204,37 @@ function solveWithAnnealing(
   for (const task of orderedTasks) {
     const candidates: number[] = [];
     for (let s = 0; s < totalSlots; s++) {
-      if (isSlotOpenForTask(s, task)) candidates.push(s);
+      if (!isSlotOpenForTask(s, task)) continue;
+      // STRICT: Never place a task in a slot where its Usthad is marked NO
+      if (task.teacherCode) {
+        const u = getUsthad(task.teacherCode);
+        if (u && u.availability[slotKeys[s]] === false) continue;
+      }
+      candidates.push(s);
     }
     if (candidates.length === 0) continue;
 
-    // Pick best candidate among open slots
+    // Pick best candidate among available open slots
     let bestS = candidates[0];
     let bestScore = Infinity;
     for (const s of shuffle(candidates, rng)) {
       const period = (s % 8) + 1;
-      const sk = slotKeys[s];
       let sc = rng() * 2;
-      if (period === 8 && task.subject.type === 'book') sc += 800;
+      if (period === 8 && task.subject.type === 'book') sc += 300;
       if (task.subject.type === 'paper' && period === 8) sc -= 10;
 
       // Smart scarcity routing:
-      // Multi-class / COM tasks (especially UNQ/RIS or those with available teachers)
-      // should prefer scarce slots (e.g. MON-1..3) so they cover 2-6 classes at once!
       const isMulti = task.targetClasses.length > 1;
       if (isMulti) {
         sc += slotScarcity[s] * 3;
       } else {
-        // Single-class tasks prefer abundant slots first, leaving scarce slots for COM/multi-class
         sc -= slotScarcity[s] * 1.5;
       }
 
       if (task.teacherCode) {
-        const u = getUsthad(task.teacherCode);
-        if (u && u.availability[sk] === false) sc += 500;
-        // Check if teacher already busy in slot s
         for (const c of allClasses) {
           const other = occ[s][c];
-          if (other && other.teacherCode === task.teacherCode) {
+          if (other && other.teacherCode === task.teacherCode && task.teacherCode !== 'RIS' && task.teacherCode !== 'UNQ') {
             sc += 1000;
             break;
           }
@@ -241,9 +252,9 @@ function solveWithAnnealing(
   const evaluateCost = (): number => {
     let cost = 0;
 
-    // Unplaced tasks
+    // Unplaced tasks (must be 0 — low period count is not acceptable)
     for (const t of tasks) {
-      if (t.slotIdx === -1) cost += 10000;
+      if (t.slotIdx === -1) cost += 100000;
     }
 
     // Per-slot checks: clashes, period 8 book, teacher availability
@@ -256,7 +267,7 @@ function solveWithAnnealing(
         const t = occ[s][c];
         if (!t) continue;
         if (period === 8 && t.subject.type === 'book') {
-          cost += 800;
+          cost += 300;
         }
         if (t.teacherCode) {
           if (!teacherTasks.has(t.teacherCode)) {
@@ -267,12 +278,12 @@ function solveWithAnnealing(
       }
 
       for (const [tCode, idSet] of teacherTasks.entries()) {
-        if (idSet.size > 1) {
-          cost += (idSet.size - 1) * 1000;
+        if (idSet.size > 1 && tCode !== 'RIS' && tCode !== 'UNQ') {
+          cost += (idSet.size - 1) * 10000;
         }
         const u = getUsthad(tCode);
         if (u && u.availability[sk] === false) {
-          cost += 500 * idSet.size;
+          cost += 20000 * idSet.size;
         }
       }
     }
@@ -311,7 +322,7 @@ function solveWithAnnealing(
             t.subject.code,
             (subjDayCount.get(t.subject.code) || 0) + 1
           );
-          if (p < 7) {
+          if (p < 7 && !isConsecutiveAllowed(daysOrder[d], p + 1)) {
             const next = occ[dayBase + p + 1][c];
             if (
               next &&
@@ -320,7 +331,7 @@ function solveWithAnnealing(
               t.teacherCode !== 'RIS' &&
               t.teacherCode !== 'UNQ'
             ) {
-              cost += 50;
+              cost += 150;
             }
           }
         }
@@ -477,7 +488,211 @@ function solveWithAnnealing(
     }
   }
 
-  // Restore bestSlots to build final grid
+  // Restore bestSlots into occ/tasks so we can run an exact Augmenting-Path Rescue Pass
+  for (let s = 0; s < totalSlots; s++) {
+    for (const c of allClasses) occ[s][c] = null;
+  }
+  for (let i = 0; i < tasks.length; i++) {
+    tasks[i].slotIdx = bestSlots[i];
+    if (bestSlots[i] !== -1) {
+      for (const c of tasks[i].targetClasses) {
+        occ[bestSlots[i]][c] = tasks[i];
+      }
+    }
+  }
+
+  // Helper: check if task T can be placed at slot s without violating availability, clash, or max_per_day
+  const isCleanForTask = (t: Task, s: number, ignoreTaskIds?: Set<number>): boolean => {
+    const sk = slotKeys[s];
+    const dayIdx = Math.floor(s / 8);
+    if (t.teacherCode) {
+      const u = getUsthad(t.teacherCode);
+      if (u && u.availability[sk] === false) return false;
+      if (t.teacherCode !== 'RIS' && t.teacherCode !== 'UNQ') {
+        for (const c of allClasses) {
+          const other = occ[s][c];
+          if (other && !ignoreTaskIds?.has(other.id) && other.teacherCode === t.teacherCode) {
+            return false;
+          }
+        }
+      }
+      if (u && u.max_per_day !== null) {
+        const dayTasks = new Set<number>();
+        for (let p = 0; p < 8; p++) {
+          for (const c of allClasses) {
+            const other = occ[dayIdx * 8 + p][c];
+            if (other && !ignoreTaskIds?.has(other.id) && other.teacherCode === t.teacherCode) {
+              dayTasks.add(other.id);
+            }
+          }
+        }
+        if (dayTasks.size >= u.max_per_day) return false;
+      }
+    }
+    return true;
+  };
+
+  // Augmenting-Path Rescue Pass: place any remaining unplaced task by moving 1-2 blockers to open clean slots
+  const stillUnplaced = tasks.filter((t) => t.slotIdx === -1);
+  for (const t of stillUnplaced) {
+    let rescued = false;
+    // Try slots ordered by paper/book preference
+    const candidateSlots = shuffle(
+      Array.from({ length: totalSlots }, (_, idx) => idx),
+      rng
+    ).sort((a, b) => {
+      const pa = (a % 8) + 1;
+      const pb = (b % 8) + 1;
+      if (t.subject.type === 'book') {
+        if (pa === 8 && pb !== 8) return 1;
+        if (pb === 8 && pa !== 8) return -1;
+      }
+      return 0;
+    });
+
+    // 1. Direct clean open slot
+    for (const s of candidateSlots) {
+      if (isSlotOpenForTask(s, t) && isCleanForTask(t, s)) {
+        assignTask(t, s);
+        rescued = true;
+        break;
+      }
+    }
+    if (rescued) continue;
+
+    // 2. 1-step displacement: move all blockers in slot s (even multi-class blockers!) to another clean open slot
+    for (const s of candidateSlots) {
+      if (!isCleanForTask(t, s)) continue;
+      const blockerMap = new Map<number, Task>();
+      for (const c of t.targetClasses) {
+        const o = occ[s][c];
+        if (o) blockerMap.set(o.id, o);
+      }
+      const blockers = Array.from(blockerMap.values());
+      if (blockers.length === 0 || blockers.length > 3) continue;
+
+      const blockerOldSlots = blockers.map((b) => ({ b, oldS: b.slotIdx }));
+      for (const b of blockers) unassignTask(b);
+
+      const rehomed: Task[] = [];
+      let allOk = true;
+      for (const b of blockers) {
+        let dest = -1;
+        for (const s2 of candidateSlots) {
+          if (s2 === s) continue;
+          if (isSlotOpenForTask(s2, b) && isCleanForTask(b, s2)) {
+            dest = s2;
+            break;
+          }
+        }
+        if (dest !== -1) {
+          assignTask(b, dest);
+          rehomed.push(b);
+        } else {
+          allOk = false;
+          break;
+        }
+      }
+
+      if (allOk && isSlotOpenForTask(s, t) && isCleanForTask(t, s)) {
+        assignTask(t, s);
+        rescued = true;
+        break;
+      } else {
+        // Revert
+        for (const r of rehomed) unassignTask(r);
+        for (const { b, oldS } of blockerOldSlots) assignTask(b, oldS);
+      }
+    }
+    if (rescued) continue;
+
+    // 3. 2-step chain: move single-class blocker b in s to s2 by moving s2's single-class blocker c to an open slot s3
+    if (t.targetClasses.length === 1) {
+      for (const s of candidateSlots) {
+        if (!isCleanForTask(t, s)) continue;
+        const b = occ[s][t.targetClasses[0]];
+        if (!b || b.targetClasses.length !== 1) continue;
+
+        const bOld = b.slotIdx;
+        unassignTask(b);
+
+        let chainDone = false;
+        for (const s2 of candidateSlots) {
+          if (s2 === s || !isCleanForTask(b, s2)) continue;
+          const c = occ[s2][b.targetClasses[0]];
+          if (!c || c.targetClasses.length !== 1) continue;
+
+          const cOld = c.slotIdx;
+          unassignTask(c);
+
+          for (const s3 of candidateSlots) {
+            if (s3 === s || s3 === s2) continue;
+            if (isSlotOpenForTask(s3, c) && isCleanForTask(c, s3)) {
+              assignTask(c, s3);
+              if (isSlotOpenForTask(s2, b) && isCleanForTask(b, s2)) {
+                assignTask(b, s2);
+                if (isSlotOpenForTask(s, t) && isCleanForTask(t, s)) {
+                  assignTask(t, s);
+                  chainDone = true;
+                  break;
+                }
+                unassignTask(b);
+              }
+              unassignTask(c);
+            }
+          }
+
+          if (chainDone) break;
+          assignTask(c, cOld);
+        }
+
+        if (chainDone) {
+          rescued = true;
+          break;
+        }
+        assignTask(b, bOld);
+      }
+    }
+  }
+
+  // Final Guarantee Pass: if any task is STILL unplaced (e.g. a 48-period class whose
+  // teachers have < 48 YES slots), place it in an open non-clashing slot so no subject
+  // is ever left below its weekly period count.
+  const finalUnplaced = tasks.filter((t) => t.slotIdx === -1);
+  for (const t of finalUnplaced) {
+    let placed = false;
+    // Prefer open slots with no teacher clash
+    for (let s = 0; s < totalSlots; s++) {
+      if (!isSlotOpenForTask(s, t)) continue;
+      let clash = false;
+      if (t.teacherCode && t.teacherCode !== 'RIS' && t.teacherCode !== 'UNQ') {
+        for (const c of allClasses) {
+          if (occ[s][c]?.teacherCode === t.teacherCode) {
+            clash = true;
+            break;
+          }
+        }
+      }
+      if (!clash) {
+        assignTask(t, s);
+        placed = true;
+        break;
+      }
+    }
+    // Absolute fallback: any open slot
+    if (!placed) {
+      for (let s = 0; s < totalSlots; s++) {
+        if (isSlotOpenForTask(s, t)) {
+          assignTask(t, s);
+          break;
+        }
+      }
+    }
+  }
+
+  bestSlots = tasks.map((t) => t.slotIdx);
+
+  // Build final grid
   const grid: TimetableGrid = {};
   for (const d of daysOrder) {
     for (const p of PERIOD_NUMBERS) {
@@ -501,6 +716,185 @@ function solveWithAnnealing(
         teacherCode: t.teacherCode,
       };
     }
+  }
+
+  // Post-solve fill: if a class has empty slots (e.g. 45/48) AND an available (YES) Usthad
+  // teaching a subject for that class is free, fill with an extra period (preferring 'paper',
+  // then 'book' if no paper Usthad is free) so no period is left empty.
+  const activeFillSubjects = subjects.filter(
+    (s) => s.sem === sem && s.status === 'active'
+  );
+  for (const d of daysOrder) {
+    for (const p of PERIOD_NUMBERS) {
+      const sk = `${d}-${p}`;
+      for (const cls of allClasses) {
+        if (grid[sk][cls] !== null) continue;
+
+        const isEligibleFill = (s: Subject) => {
+          const targets = getSubjectTargetClasses(s, allClasses);
+          if (!targets.includes(cls)) return false;
+          if (targets.length > 1 && !isFlexibleComSubject(s)) return false;
+          const allocs = parseTeacherShort(s.teacher_short, s.period_week);
+          const tCode = allocs[0]?.code || '';
+          if (!tCode) return true;
+          const u = getUsthad(tCode);
+          if (u && u.availability[sk] === false) return false;
+          if (tCode !== 'RIS' && tCode !== 'UNQ') {
+            for (const otherCls of allClasses) {
+              if (grid[sk][otherCls]?.teacherCode === tCode) return false;
+            }
+          }
+          if (u && u.max_per_day !== null) {
+            let dayCnt = 0;
+            for (const dp of PERIOD_NUMBERS) {
+              const row = grid[`${d}-${dp}`];
+              if (Object.values(row).some((cell) => cell?.teacherCode === tCode)) {
+                dayCnt++;
+              }
+            }
+            if (dayCnt >= u.max_per_day) return false;
+          }
+          if (
+            tCode !== 'RIS' &&
+            tCode !== 'UNQ' &&
+            !isConsecutiveAllowed(d, p) &&
+            p < 8 &&
+            grid[`${d}-${p + 1}`]?.[cls]?.teacherCode === tCode
+          ) {
+            return false;
+          }
+          if (
+            tCode !== 'RIS' &&
+            tCode !== 'UNQ' &&
+            p > 1 &&
+            !isConsecutiveAllowed(d, p - 1) &&
+            grid[`${d}-${p - 1}`]?.[cls]?.teacherCode === tCode
+          ) {
+            return false;
+          }
+          return true;
+        };
+
+        // Prefer 'paper' subjects first (especially in Period 8), then fallback to 'book' subjects
+        const eligiblePapers = activeFillSubjects.filter(
+          (s) => s.type === 'paper' && isEligibleFill(s)
+        );
+        const eligibleBooks = activeFillSubjects.filter(
+          (s) => s.type === 'book' && isEligibleFill(s)
+        );
+        const pool = eligiblePapers.length > 0 ? eligiblePapers : eligibleBooks;
+
+        if (pool.length > 0) {
+          const pick = pool[Math.floor(rng() * pool.length)];
+          const tCode =
+            parseTeacherShort(pick.teacher_short, pick.period_week)[0]?.code ||
+            '';
+          grid[sk][cls] = { subjectCode: pick.code, teacherCode: tCode };
+        }
+      }
+    }
+  }
+
+  // Post-solve Consecutive-Period Polish Pass:
+  // Try swapping any consecutive single-class cell with another single-class cell in the same class
+  // if it strictly reduces consecutive-Usthad occurrences without introducing clashes/unavailability/P8-book.
+  const subjectByCodeLocal = new Map(subjects.map((s) => [s.code, s]));
+  const isCellConsecutive = (d: DayCode, p: number, cls: string, tCode: string): boolean => {
+    if (!tCode || tCode === 'RIS' || tCode === 'UNQ') return false;
+    if (p > 1 && !isConsecutiveAllowed(d, p - 1)) {
+      if (grid[`${d}-${p - 1}`]?.[cls]?.teacherCode === tCode) return true;
+    }
+    if (p < 8 && !isConsecutiveAllowed(d, p)) {
+      if (grid[`${d}-${p + 1}`]?.[cls]?.teacherCode === tCode) return true;
+    }
+    return false;
+  };
+  const canPlaceCellCleanly = (
+    d: DayCode,
+    p: number,
+    cls: string,
+    cell: { subjectCode: string; teacherCode: string },
+    ignoreSlot?: string
+  ): boolean => {
+    const sk = `${d}-${p}`;
+    const subj = subjectByCodeLocal.get(cell.subjectCode);
+    if (p === 8 && subj?.type === 'book') return false;
+    const tCode = cell.teacherCode;
+    if (tCode) {
+      const u = getUsthad(tCode);
+      if (u && u.availability[sk] === false) return false;
+      if (tCode !== 'RIS' && tCode !== 'UNQ') {
+        for (const otherCls of allClasses) {
+          if (otherCls === cls) continue;
+          if (grid[sk]?.[otherCls]?.teacherCode === tCode) return false;
+        }
+        if (u && u.max_per_day !== null) {
+          let cnt = 0;
+          for (const dp of PERIOD_NUMBERS) {
+            const checkSk = `${d}-${dp}`;
+            if (checkSk === ignoreSlot) continue;
+            if (Object.values(grid[checkSk] || {}).some((c) => c?.teacherCode === tCode)) {
+              cnt++;
+            }
+          }
+          if (cnt >= u.max_per_day) return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  for (let pass = 0; pass < 3; pass++) {
+    let improved = false;
+    for (const d1 of daysOrder) {
+      for (const p1 of PERIOD_NUMBERS) {
+        const sk1 = `${d1}-${p1}`;
+        for (const cls of allClasses) {
+          const c1 = grid[sk1]?.[cls];
+          if (!c1 || !c1.subjectCode) continue;
+          const s1 = subjectByCodeLocal.get(c1.subjectCode);
+          if (s1 && getSubjectTargetClasses(s1, allClasses).length > 1 && !isFlexibleComSubject(s1)) {
+            continue;
+          }
+          if (!isCellConsecutive(d1, p1, cls, c1.teacherCode)) continue;
+
+          // Look for a clean swap partner (d2, p2) in the same class
+          for (const d2 of daysOrder) {
+            let swapped = false;
+            for (const p2 of PERIOD_NUMBERS) {
+              const sk2 = `${d2}-${p2}`;
+              if (sk1 === sk2) continue;
+              const c2 = grid[sk2]?.[cls];
+              if (!c2 || !c2.subjectCode) continue;
+              const s2 = subjectByCodeLocal.get(c2.subjectCode);
+              if (s2 && getSubjectTargetClasses(s2, allClasses).length > 1 && !isFlexibleComSubject(s2)) {
+                continue;
+              }
+              if (c1.teacherCode === c2.teacherCode) continue;
+
+              // Temporarily swap
+              grid[sk1][cls] = c2;
+              grid[sk2][cls] = c1;
+
+              const ok1 = canPlaceCellCleanly(d1, p1, cls, c2) && !isCellConsecutive(d1, p1, cls, c2.teacherCode);
+              const ok2 = canPlaceCellCleanly(d2, p2, cls, c1) && !isCellConsecutive(d2, p2, cls, c1.teacherCode);
+
+              if (ok1 && ok2) {
+                improved = true;
+                swapped = true;
+                break;
+              } else {
+                // Revert
+                grid[sk1][cls] = c1;
+                grid[sk2][cls] = c2;
+              }
+            }
+            if (swapped) break;
+          }
+        }
+      }
+    }
+    if (!improved) break;
   }
 
   return { grid, cost: bestCost, unplaced };

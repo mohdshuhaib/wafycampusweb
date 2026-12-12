@@ -20,9 +20,10 @@ import {
   PG1_CLASSES,
   PG2_CLASSES,
   PERIOD_NUMBERS,
-  SCHEDULE_ROWS,
+  getScheduleRowsForDay,
   getSubjectTargetClasses,
   getTeacherColor,
+  isFlexibleComSubject,
   parseTeacherShort,
 } from '@/lib/timetable/constants';
 import { autoArrangeTimetableAsync } from '@/lib/timetable/solver';
@@ -138,6 +139,16 @@ export default function CreationTab({
     className: string;
     subjectCode: string;
     teacherCode: string;
+  } | null>(null);
+
+  // Drag-and-drop state
+  const [dragSource, setDragSource] = useState<{
+    slotKey: string;
+    className: string;
+  } | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<{
+    slotKey: string;
+    className: string;
   } | null>(null);
 
   const currentGrid = gridsBySem[sem];
@@ -294,6 +305,81 @@ export default function CreationTab({
     };
     setGridsBySem((prev) => ({ ...prev, [sem]: nextGrid }));
     setEditingCell(null);
+  };
+
+  const handleDropCell = (targetSlotKey: string, targetClass: string) => {
+    if (!dragSource) return;
+    const { slotKey: srcSlotKey, className: srcClass } = dragSource;
+    setDragSource(null);
+    setDragOverTarget(null);
+
+    if (srcSlotKey === targetSlotKey && srcClass === targetClass) return;
+
+    const srcCell = currentGrid[srcSlotKey]?.[srcClass] || null;
+    const tgtCell = currentGrid[targetSlotKey]?.[targetClass] || null;
+
+    if (!srcCell && !tgtCell) return;
+
+    const srcSubj = srcCell ? subjectByCode.get(srcCell.subjectCode) : null;
+    const tgtSubj = tgtCell ? subjectByCode.get(tgtCell.subjectCode) : null;
+
+    // Rule check: class compatibility when dragging across columns
+    if (srcClass !== targetClass) {
+      if (srcSubj) {
+        const srcTargets = getSubjectTargetClasses(srcSubj, orderedClasses);
+        if (!srcTargets.includes(targetClass)) {
+          showToast(
+            `Cannot move ${srcSubj.code} to ${targetClass} — it belongs to ${srcSubj.classes}.`,
+            'error'
+          );
+          return;
+        }
+      }
+      if (tgtSubj) {
+        const tgtTargets = getSubjectTargetClasses(tgtSubj, orderedClasses);
+        if (!tgtTargets.includes(srcClass)) {
+          showToast(
+            `Cannot swap ${tgtSubj.code} into ${srcClass} — it belongs to ${tgtSubj.classes}.`,
+            'error'
+          );
+          return;
+        }
+      }
+    }
+
+    const nextGrid: TimetableGrid = {
+      ...currentGrid,
+      [srcSlotKey]: { ...(currentGrid[srcSlotKey] || {}) },
+      [targetSlotKey]: { ...(currentGrid[targetSlotKey] || {}) },
+    };
+
+    // Synchronized COM / multi-class group swap
+    const srcTargets =
+      srcSubj && !isFlexibleComSubject(srcSubj)
+        ? getSubjectTargetClasses(srcSubj, orderedClasses)
+        : [srcClass];
+
+    if (srcTargets.length > 1 && srcSlotKey !== targetSlotKey) {
+      for (const cls of srcTargets) {
+        const sVal = nextGrid[srcSlotKey][cls] || null;
+        const tVal = nextGrid[targetSlotKey][cls] || null;
+        nextGrid[targetSlotKey][cls] = sVal;
+        nextGrid[srcSlotKey][cls] = tVal;
+      }
+      showToast(
+        `Swapped ${srcSubj?.code} (${srcTargets.join(', ')}) between ${srcSlotKey} and ${targetSlotKey}.`,
+        'success'
+      );
+    } else {
+      nextGrid[targetSlotKey][targetClass] = srcCell;
+      nextGrid[srcSlotKey][srcClass] = tgtCell;
+      showToast(
+        `Swapped ${srcClass} (${srcSlotKey}) ↔ ${targetClass} (${targetSlotKey}).`,
+        'success'
+      );
+    }
+
+    setGridsBySem((prev) => ({ ...prev, [sem]: nextGrid }));
   };
 
   const teacherOptions = useMemo(() => {
@@ -591,7 +677,7 @@ export default function CreationTab({
               </tr>
             </thead>
             <tbody>
-              {SCHEDULE_ROWS.map((row, rIdx) => {
+              {getScheduleRowsForDay(currentDay).map((row, rIdx) => {
                 if (row.kind === 'break') {
                   return (
                     <tr
@@ -640,23 +726,61 @@ export default function CreationTab({
                         ? getTeacherColor(cell.teacherCode)
                         : null;
 
+                      const isDraggingThis =
+                        dragSource?.slotKey === slotKey &&
+                        dragSource?.className === cls;
+                      const isDragOverThis =
+                        dragOverTarget?.slotKey === slotKey &&
+                        dragOverTarget?.className === cls;
+
                       return (
                         <td
                           key={cls}
+                          draggable={Boolean(cell?.subjectCode)}
+                          onDragStart={() =>
+                            setDragSource({ slotKey, className: cls })
+                          }
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            if (
+                              dragOverTarget?.slotKey !== slotKey ||
+                              dragOverTarget?.className !== cls
+                            ) {
+                              setDragOverTarget({ slotKey, className: cls });
+                            }
+                          }}
+                          onDragLeave={() => {
+                            if (
+                              dragOverTarget?.slotKey === slotKey &&
+                              dragOverTarget?.className === cls
+                            ) {
+                              setDragOverTarget(null);
+                            }
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            handleDropCell(slotKey, cls);
+                          }}
+                          onDragEnd={() => {
+                            setDragSource(null);
+                            setDragOverTarget(null);
+                          }}
                           onClick={() => openCellEditor(slotKey, cls)}
                           title={
                             issues.length > 0
                               ? issues.map((i) => i.message).join('\n')
-                              : 'Click to edit cell'
+                              : 'Click to edit or drag to swap'
                           }
-                          className={`border border-border px-1.5 py-1.5 text-center cursor-pointer transition-all hover:brightness-95 relative ${
+                          className={`border border-border px-1.5 py-1.5 text-center cursor-pointer transition-all hover:brightness-95 relative select-none ${
                             color ? color.bg : 'bg-background hover:bg-muted/40'
-                          } ${
-                            hasError
-                              ? 'ring-2 ring-inset ring-destructive'
-                              : hasWarn
-                                ? 'ring-2 ring-inset ring-amber-500'
-                                : ''
+                          } ${isDraggingThis ? 'opacity-40' : ''} ${
+                            isDragOverThis
+                              ? 'ring-2 ring-inset ring-primary bg-primary/15'
+                              : hasError
+                                ? 'ring-2 ring-inset ring-destructive'
+                                : hasWarn
+                                  ? 'ring-2 ring-inset ring-amber-500'
+                                  : ''
                           }`}
                         >
                           {cell && cell.subjectCode ? (
@@ -886,6 +1010,25 @@ export default function CreationTab({
           }
         };
 
+        const handleSwapConsecutiveFix = (
+          className: string,
+          slotA: string,
+          slotB: string
+        ) => {
+          const cellA = currentGrid[slotA]?.[className] || null;
+          const cellB = currentGrid[slotB]?.[className] || null;
+          const nextGrid: TimetableGrid = {
+            ...currentGrid,
+            [slotA]: { ...(currentGrid[slotA] || {}), [className]: cellB },
+            [slotB]: { ...(currentGrid[slotB] || {}), [className]: cellA },
+          };
+          setGridsBySem((prev) => ({ ...prev, [sem]: nextGrid }));
+          showToast(
+            `Swapped ${className} (${slotA} ↔ ${slotB}) to fix consecutive period.`,
+            'success'
+          );
+        };
+
         return (
           <div
             className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
@@ -981,15 +1124,100 @@ export default function CreationTab({
                   </div>
                 )}
 
-                {(report.consecutiveCount > 0 ||
-                  report.period8BookCount > 0 ||
+                {report.emptySlotSolutions.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h4 className="font-bold uppercase tracking-wider text-muted-foreground">
+                      Empty Period Solutions
+                    </h4>
+                    <div className="space-y-2 max-h-52 overflow-y-auto">
+                      {report.emptySlotSolutions.map((sol) => (
+                        <div
+                          key={`${sol.slotKey}::${sol.className}`}
+                          className="p-2.5 rounded border border-amber-500/30 bg-amber-500/5 space-y-1.5"
+                        >
+                          <div className="font-bold text-foreground">
+                            {sol.className} • {sol.slotKey}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {sol.reason}
+                          </div>
+                          {sol.candidateUsthads.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {sol.candidateUsthads.map((cand) => {
+                                const k = `${sol.slotKey}::${cand.code}`;
+                                return (
+                                  <button
+                                    key={cand.code}
+                                    onClick={() =>
+                                      handleApproveUsthadSlot(
+                                        cand.code,
+                                        sol.slotKey
+                                      )
+                                    }
+                                    disabled={fixingKey === k}
+                                    className="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 font-semibold text-[11px]"
+                                  >
+                                    {fixingKey === k
+                                      ? 'Saving...'
+                                      : `Mark ${cand.code} YES (${cand.subjectShort})`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {report.consecutiveSolutions.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h4 className="font-bold uppercase tracking-wider text-muted-foreground">
+                      Consecutive Usthad Solutions
+                    </h4>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                      {report.consecutiveSolutions.map((sol, idx) => (
+                        <div
+                          key={`${sol.slotKey}::${sol.className}::${idx}`}
+                          className="flex items-center justify-between gap-2 p-2.5 rounded border border-border bg-background"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="font-bold text-foreground">
+                              {sol.className} • {sol.slotKey} (Usthad{' '}
+                              {sol.usthadCode})
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              {sol.reason}
+                            </div>
+                          </div>
+                          {sol.swapTargetSlotKey && (
+                            <button
+                              onClick={() =>
+                                handleSwapConsecutiveFix(
+                                  sol.className,
+                                  sol.slotKey,
+                                  sol.swapTargetSlotKey!
+                                )
+                              }
+                              className="px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 font-semibold whitespace-nowrap"
+                            >
+                              Swap with {sol.swapTargetSlotKey}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(report.period8BookCount > 0 ||
                   report.maxExceededCount > 0) && (
                   <div className="p-3 rounded border border-border bg-muted/30 space-y-1">
                     <div className="font-bold">Other Soft Warnings</div>
                     <div>
-                      • Consecutive Usthad: {report.consecutiveCount} | Period 8
-                      Book: {report.period8BookCount} | Max/Day Exceeded:{' '}
-                      {report.maxExceededCount}
+                      • Period 8 Book: {report.period8BookCount} | Max/Day
+                      Exceeded: {report.maxExceededCount}
                     </div>
                   </div>
                 )}

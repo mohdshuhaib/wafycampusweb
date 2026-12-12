@@ -52,7 +52,8 @@ export type ValidationIssueType =
   | 'consecutive_usthad'
   | 'period8_book'
   | 'unavailable'
-  | 'max_exceeded';
+  | 'max_exceeded'
+  | 'empty_slot';
 
 export type ValidationIssue = {
   type: ValidationIssueType;

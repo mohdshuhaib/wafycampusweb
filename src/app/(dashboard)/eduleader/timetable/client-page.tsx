@@ -1,26 +1,34 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import Link from 'next/link';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import {
   Settings,
-  Printer,
   FileDown,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   CalendarDays,
   BookOpen,
   User,
   Info,
   X,
+  FileText,
+  FolderArchive,
+  Users,
 } from 'lucide-react';
 import {
+  exportEachClassZip,
+  exportEachUsthadZip,
+  exportGeneralTimetablePdf,
+} from '@/lib/timetable/pdf-export';
+import { useToast } from '@/components/ui/toast-provider';
+import {
   DAY_NAMES,
+  PAIRED_CLASSES,
   PG1_CLASSES,
   PG2_CLASSES,
-  SCHEDULE_ROWS,
+  getScheduleRowsForDay,
   getTeacherColor,
 } from '@/lib/timetable/constants';
 import {
@@ -58,6 +66,7 @@ export default function TimetableViewClient({
 
   const [dayIndex, setDayIndex] = useState(0);
   const [viewMode, setViewMode] = useState<'single' | 'all'>('single');
+  const [classLayout, setClassLayout] = useState<'paired' | 'grouped'>('paired');
   const [selectedInfo, setSelectedInfo] = useState<{
     day: DayCode;
     period: number;
@@ -79,10 +88,14 @@ export default function TimetableViewClient({
       : PG2_CLASSES,
     [classes]
   );
-  const orderedClasses = useMemo(
-    () => [...pg1Classes, ...pg2Classes],
-    [pg1Classes, pg2Classes]
-  );
+  const orderedClasses = useMemo(() => {
+    if (classLayout === 'paired') {
+      const paired = PAIRED_CLASSES.filter((c) => classes.includes(c));
+      const extras = classes.filter((c) => !paired.includes(c));
+      return paired.length > 0 ? [...paired, ...extras] : PAIRED_CLASSES;
+    }
+    return [...pg1Classes, ...pg2Classes];
+  }, [classLayout, classes, pg1Classes, pg2Classes]);
 
   const activeTimetable = useMemo(
     () => timetables.find((t) => t.sem === sem && t.is_active) || null,
@@ -101,71 +114,49 @@ export default function TimetableViewClient({
   const currentDay = daysOrder[dayIndex] || daysOrder[0];
   const daysToRender = viewMode === 'all' ? daysOrder : [currentDay];
 
-  const handlePrintPdf = () => {
-    window.print();
-  };
+  const toast = useToast();
+  const [pdfMenuOpen, setPdfMenuOpen] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState<string | null>(null);
+  const pdfMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const handleExportCodesPdf = () => {
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (pdfMenuRef.current && !pdfMenuRef.current.contains(e.target as Node)) {
+        setPdfMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  const handleDownloadPdf = async (kind: 'general' | 'classes' | 'usthads') => {
     if (!activeTimetable) return;
-    const doc = new jsPDF({
-      orientation: 'landscape',
-      unit: 'mm',
-      format: 'a4',
-    });
-
-    const days = viewMode === 'all' ? daysOrder : [currentDay];
-    days.forEach((day, idx) => {
-      if (idx > 0) doc.addPage();
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(14);
-      doc.text(
-        `Wafy Campus Time Table - ${sem} (${DAY_NAMES[day]})`,
-        14,
-        14
-      );
-
-      const head = [['Time', 'Period', ...orderedClasses]];
-      const body = SCHEDULE_ROWS.map((row) => {
-        if (row.kind === 'break') {
-          return [
-            row.time,
-            row.label.toUpperCase(),
-            ...orderedClasses.map(() => ''),
-          ];
-        }
-        const slotKey = `${day}-${row.period}`;
-        const slotRow = activeTimetable.grid[slotKey] || {};
-        return [
-          row.time,
-          slotKey,
-          ...orderedClasses.map((cls) => {
-            const cell = slotRow[cls];
-            if (!cell || !cell.subjectCode) return '-';
-            return `${cell.teacherCode || '-'}\n${cell.subjectCode}`;
-          }),
-        ];
-      });
-
-      autoTable(doc, {
-        head,
-        body,
-        startY: 20,
-        theme: 'grid',
-        styles: {
-          fontSize: 7.5,
-          cellPadding: 1.5,
-          halign: 'center',
-          valign: 'middle',
-        },
-        headStyles: {
-          fillColor: [245, 158, 11],
-          textColor: [0, 0, 0],
-          fontStyle: 'bold',
-        },
-      });
-    });
-
-    doc.save(`Wafy_Timetable_${sem}_${viewMode === 'all' ? 'Week' : currentDay}.pdf`);
+    setPdfMenuOpen(false);
+    setExportingPdf(kind);
+    try {
+      const payload = {
+        sem,
+        daysOrder,
+        orderedClasses,
+        grid: activeTimetable.grid,
+        subjects,
+        usthads,
+      };
+      if (kind === 'general') {
+        await exportGeneralTimetablePdf(payload);
+        toast.success(`Downloaded General Time Table PDF (${sem})`);
+      } else if (kind === 'classes') {
+        await exportEachClassZip(payload);
+        toast.success(`Downloaded Each Class PDF ZIP (${sem})`);
+      } else {
+        await exportEachUsthadZip(payload);
+        toast.success(`Downloaded Each Usthad PDF ZIP (${sem})`);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to generate PDF');
+    } finally {
+      setExportingPdf(null);
+    }
   };
 
   return (
@@ -182,22 +173,61 @@ export default function TimetableViewClient({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={handlePrintPdf}
-            disabled={!activeTimetable}
-            className="flex items-center gap-1.5 px-3 py-2 bg-secondary hover:bg-secondary/80 text-secondary-foreground rounded-md text-xs font-semibold border border-border transition-colors disabled:opacity-50"
-            title="Print or Save as PDF (preserves Arabic Tajawal font & colors)"
-          >
-            <Printer className="w-4 h-4" /> Print / Save PDF
-          </button>
-          <button
-            onClick={handleExportCodesPdf}
-            disabled={!activeTimetable}
-            className="flex items-center gap-1.5 px-3 py-2 bg-secondary hover:bg-secondary/80 text-secondary-foreground rounded-md text-xs font-semibold border border-border transition-colors disabled:opacity-50"
-            title="Download compact PDF with Subject & Usthad codes"
-          >
-            <FileDown className="w-4 h-4" /> Codes PDF
-          </button>
+          <div className="relative" ref={pdfMenuRef}>
+            <button
+              onClick={() => setPdfMenuOpen((v) => !v)}
+              disabled={!activeTimetable || Boolean(exportingPdf)}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-secondary hover:bg-secondary/80 text-secondary-foreground rounded-md text-xs font-semibold border border-border transition-colors disabled:opacity-50"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>
+                {exportingPdf ? 'Generating PDF...' : 'Time Table PDF'}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+            </button>
+
+            {pdfMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-56 bg-popover text-popover-foreground border border-border rounded-lg shadow-lg z-30 py-1 animate-in fade-in zoom-in-95 duration-100">
+                <button
+                  onClick={() => handleDownloadPdf('general')}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-medium hover:bg-accent transition-colors"
+                >
+                  <FileText className="w-4 h-4 text-teal-600" />
+                  <div>
+                    <div className="font-semibold">General PDF</div>
+                    <div className="text-[10px] text-muted-foreground">
+                      All 6 days + clickable Codes pages
+                    </div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => handleDownloadPdf('classes')}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-medium hover:bg-accent transition-colors"
+                >
+                  <FolderArchive className="w-4 h-4 text-amber-600" />
+                  <div>
+                    <div className="font-semibold">Each Class (ZIP)</div>
+                    <div className="text-[10px] text-muted-foreground">
+                      12 class PDFs with their codes
+                    </div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => handleDownloadPdf('usthads')}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-medium hover:bg-accent transition-colors"
+                >
+                  <Users className="w-4 h-4 text-sky-600" />
+                  <div>
+                    <div className="font-semibold">Each Usthad (ZIP)</div>
+                    <div className="text-[10px] text-muted-foreground">
+                      Individual Usthad schedules
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
+
           <Link
             href="/eduleader/timetable/settings"
             className="flex items-center gap-1.5 px-3.5 py-2 bg-primary hover:brightness-95 text-primary-foreground rounded-md text-xs font-semibold shadow-xs transition-all"
@@ -280,6 +310,16 @@ export default function TimetableViewClient({
             <CalendarDays className="w-3.5 h-3.5" />
             {viewMode === 'all' ? 'All Days' : 'Single Day'}
           </button>
+
+          <button
+            onClick={() =>
+              setClassLayout((l) => (l === 'paired' ? 'grouped' : 'paired'))
+            }
+            className="flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold border border-border bg-background text-muted-foreground hover:text-foreground transition-colors"
+            title="Switch between Department-Paired (KVS 1, KVS 2...) and Year-Grouped (PG-1 | PG-2)"
+          >
+            {classLayout === 'paired' ? 'Paired (1 & 2)' : 'Grouped (PG-1 | PG-2)'}
+          </button>
         </div>
       </div>
 
@@ -309,51 +349,50 @@ export default function TimetableViewClient({
               className="bg-card border border-border rounded-lg shadow-xs overflow-hidden break-after-page"
             >
               {/* Day Heading */}
-              <div className="px-4 py-2.5 bg-muted/60 border-b border-border flex items-center justify-between">
+              <div className="px-4 py-2 bg-teal-700 text-white border-b border-teal-800 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="text-base font-bold text-foreground">
+                  <span className="text-base font-bold tracking-wide">
                     {DAY_NAMES[day]}
                   </span>
-                  <span className="text-xs px-2 py-0.5 rounded bg-primary/15 text-primary font-semibold">
+                  <span className="text-[11px] px-2 py-0.5 rounded bg-white/20 text-white font-semibold">
                     {sem}
                   </span>
                 </div>
-                <span className="text-xs text-muted-foreground">
-                  Leave Day: {DAY_NAMES[config.leave_day]}
-                </span>
               </div>
 
               {/* Timetable Grid */}
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-xs">
                   <thead>
-                    <tr className="bg-muted/40">
-                      <th
-                        rowSpan={2}
-                        className="border border-border px-2 py-2 text-center font-semibold text-muted-foreground whitespace-nowrap w-24"
-                      >
+                    {classLayout === 'grouped' && (
+                      <tr className="bg-muted/40">
+                        <th
+                          colSpan={2}
+                          className="border border-border px-2 py-1 text-center font-semibold text-muted-foreground"
+                        >
+                          Schedule
+                        </th>
+                        <th
+                          colSpan={pg1Classes.length}
+                          className="border border-border px-2 py-1 text-center font-bold text-amber-700 dark:text-amber-300 bg-amber-500/10"
+                        >
+                          PG-1 (First Year)
+                        </th>
+                        <th
+                          colSpan={pg2Classes.length}
+                          className="border border-border px-2 py-1 text-center font-bold text-sky-700 dark:text-sky-300 bg-sky-500/10"
+                        >
+                          PG-2 (Second Year)
+                        </th>
+                      </tr>
+                    )}
+                    <tr className="bg-teal-600/15 dark:bg-teal-900/30">
+                      <th className="border border-border px-2 py-1.5 text-center font-bold text-foreground whitespace-nowrap w-24">
                         Time
                       </th>
-                      <th
-                        rowSpan={2}
-                        className="border border-border px-2 py-2 text-center font-semibold text-muted-foreground whitespace-nowrap w-20"
-                      >
+                      <th className="border border-border px-2 py-1.5 text-center font-bold text-foreground whitespace-nowrap w-20">
                         Period
                       </th>
-                      <th
-                        colSpan={pg1Classes.length}
-                        className="border border-border px-2 py-1 text-center font-bold text-amber-700 dark:text-amber-300 bg-amber-500/10"
-                      >
-                        PG-1 (First Year)
-                      </th>
-                      <th
-                        colSpan={pg2Classes.length}
-                        className="border border-border px-2 py-1 text-center font-bold text-sky-700 dark:text-sky-300 bg-sky-500/10"
-                      >
-                        PG-2 (Second Year)
-                      </th>
-                    </tr>
-                    <tr className="bg-muted/30">
                       {orderedClasses.map((cls) => (
                         <th
                           key={cls}
@@ -365,7 +404,7 @@ export default function TimetableViewClient({
                     </tr>
                   </thead>
                   <tbody>
-                    {SCHEDULE_ROWS.map((row, rIdx) => {
+                    {getScheduleRowsForDay(day).map((row, rIdx) => {
                       if (row.kind === 'break') {
                         return (
                           <tr
