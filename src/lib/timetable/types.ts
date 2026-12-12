@@ -20,6 +20,7 @@ export type Subject = {
   teacher_short: string;
   type: 'book' | 'paper';
   status: 'active' | 'inactive';
+  pages_by_teacher?: Record<string, number> | null;
 };
 
 export type TimetableConfig = {
