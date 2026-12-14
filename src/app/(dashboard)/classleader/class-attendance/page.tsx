@@ -54,6 +54,7 @@ export default async function ClassAttendancePage() {
     calRes,
     logsRes,
     attsRes,
+    unlocksRes,
   ] = await Promise.all([
     supabase
       .from('students')
@@ -75,6 +76,11 @@ export default async function ClassAttendancePage() {
       .select('*')
       .eq('class_name', className)
       .order('date', { ascending: true }),
+    supabase
+      .from('tt_attendance_unlocks')
+      .select('date')
+      .in('class_name', [className, 'ALL'])
+      .order('date', { ascending: false }),
   ]);
 
   const config: TimetableConfig = configRes.data
@@ -93,12 +99,17 @@ export default async function ClassAttendancePage() {
     (a, b) => a.cicno.localeCompare(b.cicno, undefined, { numeric: true })
   );
 
+  const unlockedDates = Array.from(
+    new Set((unlocksRes.data || []).map((u: any) => String(u.date)))
+  ).filter((d) => d !== todayDate);
+
   return (
     <ClassAttendanceClient
       className={className}
       userRole={profile.role}
       todayDate={todayDate}
       currentTime={currentTime}
+      unlockedDates={unlockedDates}
       students={studentsSorted}
       config={config}
       timetables={(ttRes.data || []) as TimetableRecord[]}

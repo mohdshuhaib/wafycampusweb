@@ -24,6 +24,7 @@ type Props = {
   userRole: string;
   todayDate: string;
   currentTime: string;
+  unlockedDates: string[];
   students: StudentBasic[];
   config: TimetableConfig;
   timetables: TimetableRecord[];
@@ -39,6 +40,7 @@ export default function ClassAttendanceClient({
   userRole,
   todayDate,
   currentTime,
+  unlockedDates,
   students,
   config,
   timetables,
@@ -154,6 +156,7 @@ export default function ClassAttendanceClient({
           userRole={userRole}
           todayDate={todayDate}
           currentTime={currentTime}
+          unlockedDates={unlockedDates}
           students={students}
           config={config}
           grid={activeGrid}

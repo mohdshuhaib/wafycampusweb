@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { FileDown } from 'lucide-react';
+import { exportAttendanceReportPdf } from '@/lib/timetable/report-pdf-export';
 import {
   buildMonthlyAttendanceReport,
   getSemFromMonthIndex,
@@ -78,7 +80,7 @@ export default function AttendanceReportTab({
           ))}
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {months.map((m) => (
             <button
               key={m.monthIndex}
@@ -92,6 +94,23 @@ export default function AttendanceReportTab({
               {m.name}
             </button>
           ))}
+          <button
+            onClick={() => {
+              const mName =
+                months.find((m) => m.monthIndex === selectedMonthIndex)?.name ||
+                'Month';
+              exportAttendanceReportPdf({
+                className,
+                sem,
+                monthName: mName,
+                workingDays,
+                studentSummaries,
+              });
+            }}
+            className="ml-1 flex items-center gap-1.5 px-3 py-1 rounded bg-primary text-primary-foreground text-xs font-semibold hover:brightness-95"
+          >
+            <FileDown className="w-3.5 h-3.5" /> Export PDF
+          </button>
         </div>
       </div>
 

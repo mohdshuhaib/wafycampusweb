@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { FileDown } from 'lucide-react';
+import { exportFullReportPdf } from '@/lib/timetable/report-pdf-export';
 import {
   buildFullReportRows,
   CalendarDayRow,
@@ -103,7 +105,7 @@ export default function FullReportTab({
           ))}
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {months.map((m) => (
             <button
               key={m.monthIndex}
@@ -117,6 +119,23 @@ export default function FullReportTab({
               {m.name}
             </button>
           ))}
+          <button
+            onClick={() => {
+              const mName =
+                months.find((m) => m.monthIndex === selectedMonthIndex)?.name ||
+                'Month';
+              exportFullReportPdf({
+                className,
+                sem,
+                monthName: mName,
+                rows: reportRows,
+              });
+            }}
+            disabled={reportRows.length === 0}
+            className="ml-1 flex items-center gap-1.5 px-3 py-1 rounded bg-primary text-primary-foreground text-xs font-semibold hover:brightness-95 disabled:opacity-50"
+          >
+            <FileDown className="w-3.5 h-3.5" /> Export PDF
+          </button>
         </div>
       </div>
 

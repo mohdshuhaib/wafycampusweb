@@ -15,6 +15,7 @@ export function DashboardMobileNav({ role }: { role: 'clgleader' | 'classleader'
       { name: 'Dashboard', href: '/eduleader/dashboard', icon: LayoutDashboard },
       { name: 'Wafy Calendar', href: '/eduleader/calendar', icon: Calendar },
       { name: 'Time Table', href: '/eduleader/timetable', icon: TableProperties },
+      { name: 'Class Att.', href: '/eduleader/class-attendance', icon: ClipboardCheck },
       { name: 'Manage Students', href: '/eduleader/students', icon: Users },
     ];
   } else if (role === 'clgleader') {

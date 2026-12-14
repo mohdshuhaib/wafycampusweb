@@ -1,7 +1,9 @@
 import { createClient } from '@/utils/supabase/server';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
-import { Calendar, BookOpen, Clock, ArrowRight, CheckCircle2, Sparkles, Layers } from 'lucide-react';
+import { Calendar, BookOpen, Clock, ArrowRight, CheckCircle2, Sparkles, Layers, ClipboardCheck, AlertCircle } from 'lucide-react';
+import { getKeralaDateString } from '@/utils/kerala-time';
+import { DEFAULT_CLASSES } from '@/lib/timetable/constants';
 
 export const revalidate = 0;
 
@@ -41,6 +43,25 @@ export default async function EduLeaderDashboard() {
   const academicDays = TOTAL_YEAR_DAYS - nonAcademicDays;
   const periodDays = academicDays - examDays;
   const totalExceptions = nonAcademicDays + examDays;
+
+  const todayDate = getKeralaDateString();
+  let todayLogs: { class_name: string; period_num: number }[] = [];
+  try {
+    const { data } = await supabase
+      .from('tt_period_logs')
+      .select('class_name, period_num')
+      .eq('date', todayDate);
+    todayLogs = (data || []) as { class_name: string; period_num: number }[];
+  } catch (e) {
+    todayLogs = [];
+  }
+
+  const classStatusList = DEFAULT_CLASSES.map((cls) => {
+    const periodsLogged = new Set(
+      todayLogs.filter((l) => l.class_name === cls).map((l) => l.period_num)
+    ).size;
+    return { cls, periodsLogged };
+  });
 
 
   return (
@@ -128,6 +149,70 @@ export default async function EduLeaderDashboard() {
           <p className="text-xs text-muted-foreground mt-3">
             {academicDays} working days of {TOTAL_YEAR_DAYS}
           </p>
+        </div>
+      </div>
+
+      {/* Today's Class Attendance Status */}
+      <div className="bg-card text-card-foreground border border-border rounded-lg p-5 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ClipboardCheck className="w-5 h-5 text-primary" />
+            <div>
+              <h2 className="text-base font-bold text-foreground">
+                Today&apos;s Class Attendance Status ({todayDate})
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Live period-by-period submission status for all 12 classes.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/eduleader/class-attendance"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-secondary hover:bg-secondary/80 text-secondary-foreground text-xs font-semibold border border-border w-fit"
+          >
+            View Reports &amp; Unlock Days <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
+          {classStatusList.map(({ cls, periodsLogged }) => {
+            const complete = periodsLogged === 8;
+            const partial = periodsLogged > 0 && periodsLogged < 8;
+            return (
+              <div
+                key={cls}
+                className={`p-3 rounded-lg border flex flex-col justify-between gap-1.5 ${
+                  complete
+                    ? 'bg-emerald-500/10 border-emerald-500/30'
+                    : partial
+                      ? 'bg-amber-500/10 border-amber-500/30'
+                      : 'bg-rose-500/10 border-rose-500/30'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs text-foreground">
+                    {cls}
+                  </span>
+                  {complete ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <AlertCircle
+                      className={`w-4 h-4 ${
+                        partial
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    />
+                  )}
+                </div>
+                <div className="text-[11px] font-semibold">
+                  {periodsLogged === 0
+                    ? 'Not Assigned (0/8)'
+                    : `${periodsLogged} / 8 Periods`}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 

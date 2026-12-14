@@ -44,6 +44,7 @@ type Props = {
   userRole: string;
   todayDate: string;
   currentTime: string;
+  unlockedDates: string[];
   students: StudentBasic[];
   config: TimetableConfig;
   grid: TimetableGrid | null;
@@ -60,6 +61,7 @@ export default function DailyAttendanceTab({
   userRole,
   todayDate,
   currentTime,
+  unlockedDates,
   students,
   config,
   grid,
@@ -71,17 +73,23 @@ export default function DailyAttendanceTab({
   onSaved,
 }: Props) {
   const toast = useToast();
-  const monthIdx = Number(todayDate.split('-')[1]) - 1;
+  const [selectedDate, setSelectedDate] = useState<string>(todayDate);
+  const isUnlockedPastDate = selectedDate !== todayDate;
+
+  const monthIdx = Number(selectedDate.split('-')[1]) - 1;
   const currentSem = getSemFromMonthIndex(monthIdx);
-  const dayCode = getDayCodeFromDateStr(todayDate);
+  const dayCode = getDayCodeFromDateStr(selectedDate);
 
   const workingCheck = useMemo(
-    () => isWorkingDay(todayDate, calendarRows, config),
-    [todayDate, calendarRows, config]
+    () => isWorkingDay(selectedDate, calendarRows, config),
+    [selectedDate, calendarRows, config]
   );
   const withinHours = useMemo(
-    () => userRole !== 'classleader' || isWithinAttendanceHours(currentTime),
-    [userRole, currentTime]
+    () =>
+      isUnlockedPastDate ||
+      userRole !== 'classleader' ||
+      isWithinAttendanceHours(currentTime),
+    [isUnlockedPastDate, userRole, currentTime]
   );
 
   const canEdit = workingCheck.working && withinHours;
@@ -123,10 +131,10 @@ export default function DailyAttendanceTab({
   const scheduledUsthad = scheduledCell?.teacherCode || '';
   const scheduledSubjectCode = scheduledCell?.subjectCode || '';
 
-  // Load saved state (or defaults) whenever selectedPeriod changes
+  // Load saved state (or defaults) whenever selectedPeriod or selectedDate changes
   useEffect(() => {
     const existingLog = logs.find(
-      (l) => l.date === todayDate && l.period_num === selectedPeriod
+      (l) => l.date === selectedDate && l.period_num === selectedPeriod
     );
 
     if (existingLog) {
@@ -145,7 +153,7 @@ export default function DailyAttendanceTab({
     for (const s of students) {
       const existingAtt = atts.find(
         (a) =>
-          a.date === todayDate &&
+          a.date === selectedDate &&
           a.period_num === selectedPeriod &&
           a.student_cicno === s.cicno
       );
@@ -154,7 +162,7 @@ export default function DailyAttendanceTab({
     setStudentStatuses(nextMap);
   }, [
     selectedPeriod,
-    todayDate,
+    selectedDate,
     logs,
     atts,
     students,
@@ -230,7 +238,7 @@ export default function DailyAttendanceTab({
     }
     setSaving(true);
     const res = await savePeriodAttendanceAndPortion({
-      date: todayDate,
+      date: selectedDate,
       sem: currentSem,
       periodNum: selectedPeriod,
       className,
@@ -285,6 +293,41 @@ export default function DailyAttendanceTab({
 
   return (
     <div className="space-y-4">
+      {unlockedDates.length > 0 && (
+        <div className="bg-sky-500/10 border border-sky-500/30 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-sky-800 dark:text-sky-200">
+            Select Date (Today or Unlocked Previous Day):
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedDate(todayDate)}
+              className={`px-2.5 py-1 rounded border font-semibold ${
+                selectedDate === todayDate
+                  ? 'bg-primary text-primary-foreground border-primary'
+                  : 'bg-background border-border hover:bg-accent'
+              }`}
+            >
+              Today ({todayDate})
+            </button>
+            {unlockedDates.map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setSelectedDate(d)}
+                className={`px-2.5 py-1 rounded border font-semibold ${
+                  selectedDate === d
+                    ? 'bg-sky-600 text-white border-sky-600'
+                    : 'bg-background border-border hover:bg-accent'
+                }`}
+              >
+                {d} (Unlocked)
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {!withinHours && (
         <div className="bg-rose-500/10 border border-rose-500/30 rounded-lg p-3 flex items-center gap-2 text-xs text-rose-700 dark:text-rose-300 font-semibold">
           <Clock className="w-4 h-4 shrink-0" />
@@ -304,7 +347,7 @@ export default function DailyAttendanceTab({
             ? subjectByCode.get(cell.subjectCode)
             : null;
           const savedLog = logs.find(
-            (l) => l.date === todayDate && l.period_num === p
+            (l) => l.date === selectedDate && l.period_num === p
           );
           const isSelected = selectedPeriod === p;
           const timeStr =
