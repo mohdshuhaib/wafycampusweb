@@ -5,7 +5,8 @@ import {
   FullReportRow,
   StudentMonthlySummary,
 } from './attendance-reports';
-import { PERIOD_NUMBERS } from './constants';
+import { PERIOD_NUMBERS, getSlotKeys } from './constants';
+import { DayCode, Subject, Usthad } from './types';
 
 const arabicPngCache = new Map<
   string,
@@ -388,4 +389,258 @@ export async function exportAttendanceReportPdf({
   doc.save(
     `${className.replace(/\s+/g, '_')}_Attendance_Report_${sem}_${monthName}.pdf`
   );
+}
+
+// ============================================================================
+// USTHAD DETAILS PDF (Landscape A4 fitting all 48 periods cleanly on one page wide)
+// ============================================================================
+export async function exportUsthadDetailsPdf({
+  usthads,
+  daysOrder,
+}: {
+  usthads: Usthad[];
+  daysOrder: DayCode[];
+}) {
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  const slotKeys = getSlotKeys(daysOrder);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Wafy Campus — Usthad Availability & Details', 6, 11);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    `Total Usthads: ${usthads.length} • Active Days: ${daysOrder.join(', ')} (48 Periods/Week) • Y = Available, N = Not Available`,
+    6,
+    15.5
+  );
+
+  // Two-row header: Day group (colSpan 8) -> Period 1..8
+  const head = [
+    [
+      { content: 'Code', rowSpan: 2 },
+      { content: 'Usthad Name', rowSpan: 2 },
+      { content: 'MAX', rowSpan: 2 },
+      ...daysOrder.map((d) => ({ content: d, colSpan: 8 })),
+    ],
+    daysOrder.flatMap(() => PERIOD_NUMBERS.map((p) => String(p))),
+  ];
+
+  const body = usthads.map((u) => [
+    u.code,
+    u.name,
+    u.max_per_day !== null && u.max_per_day !== undefined
+      ? String(u.max_per_day)
+      : '-',
+    ...slotKeys.map((sk) => (u.availability?.[sk] ? 'Y' : 'N')),
+  ]);
+
+  // Landscape A4 width = 297mm, margins 6mm+6mm = 285mm usable.
+  // Code(11) + Name(52) + MAX(8) = 71mm -> remaining 214mm / 48 cols = ~4.45mm/col
+  const colStyles: Record<number, any> = {
+    0: { cellWidth: 11, fontStyle: 'bold', halign: 'center' },
+    1: { cellWidth: 52, halign: 'left' },
+    2: { cellWidth: 8, halign: 'center', fontStyle: 'bold' },
+  };
+  for (let i = 0; i < slotKeys.length; i++) {
+    colStyles[3 + i] = { cellWidth: 4.45, halign: 'center' };
+  }
+
+  autoTable(doc, {
+    head: head as any,
+    body,
+    startY: 18,
+    margin: { left: 6, right: 6, bottom: 8 },
+    theme: 'grid',
+    styles: {
+      fontSize: 5.5,
+      cellPadding: { top: 1.2, bottom: 1.2, left: 0.4, right: 0.4 },
+      valign: 'middle',
+      lineColor: [203, 213, 225],
+      lineWidth: 0.15,
+    },
+    headStyles: {
+      fillColor: [15, 118, 110],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 6,
+      halign: 'center',
+    },
+    columnStyles: colStyles,
+    didParseCell: (data) => {
+      if (data.section !== 'body' || data.column.index < 3) return;
+      const val = String(data.cell.raw || '');
+      if (val === 'Y') {
+        data.cell.styles.fillColor = [209, 250, 229];
+        data.cell.styles.textColor = [6, 95, 70];
+        data.cell.styles.fontStyle = 'bold';
+      } else {
+        data.cell.styles.fillColor = [255, 241, 242];
+        data.cell.styles.textColor = [190, 18, 60];
+      }
+    },
+  });
+
+  doc.save('Wafy_Usthad_Details.pdf');
+}
+
+// ============================================================================
+// SUBJECT DETAILS PDF (Separate SEM-1 or SEM-2 PDF with Arabic Tajawal names)
+// ============================================================================
+export async function exportSubjectDetailsPdf({
+  subjects,
+  sem,
+}: {
+  subjects: Subject[];
+  sem: 'SEM-1' | 'SEM-2';
+}) {
+  await ensureFontsReady();
+
+  const semSubjects = subjects.filter((s) => s.sem === sem);
+
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Wafy Campus — Subject Details (${sem})`, 10, 13);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(100, 116, 139);
+  doc.text(`Total ${sem} Subjects: ${semSubjects.length}`, 10, 18);
+
+  const head = [
+    [
+      'Sl',
+      'Code',
+      'Subject Name (Arabic)',
+      'Short',
+      'Classes',
+      'Year',
+      'P/Wk',
+      'Usthad',
+      'Type',
+      'Status',
+    ],
+  ];
+
+  const body = semSubjects.map((s, idx) => [
+    String(idx + 1),
+    s.code,
+    ' ', // Arabic Name rendered via canvas PNG
+    ' ', // Arabic Short rendered via canvas PNG
+    s.classes,
+    s.year,
+    String(s.period_week),
+    s.teacher_short || '-',
+    s.type.toUpperCase(),
+    s.status.toUpperCase(),
+  ]);
+
+  autoTable(doc, {
+    head,
+    body,
+    startY: 21,
+    margin: { left: 10, right: 10, bottom: 10 },
+    theme: 'grid',
+    styles: {
+      fontSize: 7.5,
+      cellPadding: 1.5,
+      halign: 'center',
+      valign: 'middle',
+      minCellHeight: 8,
+      lineColor: [203, 213, 225],
+      lineWidth: 0.2,
+    },
+    headStyles: {
+      fillColor: [15, 118, 110],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+    },
+    columnStyles: {
+      0: { cellWidth: 10 },
+      1: { cellWidth: 24, fontStyle: 'bold' },
+      2: { cellWidth: 68 },
+      3: { cellWidth: 26 },
+      4: { cellWidth: 36 },
+      5: { cellWidth: 16 },
+      6: { cellWidth: 14, fontStyle: 'bold' },
+      7: { cellWidth: 30, fontStyle: 'bold' },
+      8: { cellWidth: 18 },
+      9: { cellWidth: 20 },
+    },
+    didParseCell: (data) => {
+      if (data.section !== 'body') return;
+      if (data.column.index === 9) {
+        const val = String(data.cell.raw || '');
+        if (val === 'ACTIVE') {
+          data.cell.styles.fillColor = [209, 250, 229];
+          data.cell.styles.textColor = [6, 95, 70];
+          data.cell.styles.fontStyle = 'bold';
+        } else {
+          data.cell.styles.fillColor = [255, 228, 230];
+          data.cell.styles.textColor = [159, 18, 57];
+        }
+      }
+    },
+    didDrawCell: (data) => {
+      if (data.section !== 'body') return;
+      const s = semSubjects[data.row.index];
+      if (!s) return;
+
+      if (data.column.index === 2 && s.name) {
+        const png = renderArabicPng(s.name, {
+          fontSizePx: 26,
+          color: '#0f172a',
+          bold: false,
+          maxWidthMm: data.cell.width - 4,
+          maxHeightMm: 5.5,
+        });
+        if (png) {
+          doc.addImage(
+            png.dataUrl,
+            'PNG',
+            data.cell.x + data.cell.width - png.wMm - 2,
+            data.cell.y + (data.cell.height - png.hMm) / 2,
+            png.wMm,
+            png.hMm
+          );
+        }
+      }
+      if (data.column.index === 3 && s.short) {
+        const png = renderArabicPng(s.short, {
+          fontSizePx: 26,
+          color: '#0f172a',
+          bold: true,
+          maxWidthMm: data.cell.width - 3,
+          maxHeightMm: 5.2,
+        });
+        if (png) {
+          doc.addImage(
+            png.dataUrl,
+            'PNG',
+            data.cell.x + (data.cell.width - png.wMm) / 2,
+            data.cell.y + (data.cell.height - png.hMm) / 2,
+            png.wMm,
+            png.hMm
+          );
+        }
+      }
+    },
+  });
+
+  doc.save(`Wafy_Subject_Details_${sem}.pdf`);
 }

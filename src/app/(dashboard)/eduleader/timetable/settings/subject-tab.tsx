@@ -9,7 +9,9 @@ import {
   Save,
   X,
   Filter,
+  FileDown,
 } from 'lucide-react';
+import { exportSubjectDetailsPdf } from '@/lib/timetable/report-pdf-export';
 import { Subject, Usthad } from '@/lib/timetable/types';
 import { parseTeacherShort } from '@/lib/timetable/constants';
 import { deleteSubject, upsertSubject } from '../actions';
@@ -301,10 +303,24 @@ export default function SubjectTab({
             />
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted-foreground font-medium">
               Showing {filteredSubjects.length} of {subjects.length} subjects
             </span>
+            <button
+              onClick={() => exportSubjectDetailsPdf({ subjects, sem: 'SEM-1' })}
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 text-secondary-foreground border border-border rounded-md text-xs font-semibold whitespace-nowrap"
+              title="Download SEM-1 Subject Details PDF"
+            >
+              <FileDown className="w-3.5 h-3.5" /> SEM-1 PDF
+            </button>
+            <button
+              onClick={() => exportSubjectDetailsPdf({ subjects, sem: 'SEM-2' })}
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 text-secondary-foreground border border-border rounded-md text-xs font-semibold whitespace-nowrap"
+              title="Download SEM-2 Subject Details PDF"
+            >
+              <FileDown className="w-3.5 h-3.5" /> SEM-2 PDF
+            </button>
             <button
               onClick={openAdd}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:brightness-95 text-primary-foreground rounded-md text-xs font-semibold whitespace-nowrap shadow-xs"

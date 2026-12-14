@@ -9,7 +9,9 @@ import {
   Save,
   X,
   CalendarCog,
+  FileDown,
 } from 'lucide-react';
+import { exportUsthadDetailsPdf } from '@/lib/timetable/report-pdf-export';
 import {
   ALL_DAYS,
   DAY_NAMES,
@@ -203,6 +205,14 @@ export default function UsthadTab({
               className="w-full pl-8 pr-3 py-1.5 rounded-md border border-border bg-background text-xs"
             />
           </div>
+          <button
+            onClick={() => exportUsthadDetailsPdf({ usthads, daysOrder })}
+            disabled={usthads.length === 0}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-secondary-foreground border border-border rounded-md text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+            title="Export Landscape PDF of all Usthads and 48 periods"
+          >
+            <FileDown className="w-4 h-4" /> Export PDF
+          </button>
           <button
             onClick={openAdd}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:brightness-95 text-primary-foreground rounded-md text-xs font-semibold whitespace-nowrap shadow-xs"
