@@ -19,70 +19,71 @@ export default async function CollegeLeaderAttendancePage() {
 
   if (!profile || profile.role !== 'clgleader') redirect('/');
 
-  // 1. Fetch all students for full-college strength calculations and class rosters
-  const { data: studentsData } = await supabase
-    .from('students')
-    .select('cicno, name, class, batch, number')
-    .order('cicno', { ascending: true });
+  // Calculate 45-day cutoff to minimize Supabase egress and load time
+  const cutoffDate = new Date();
+  cutoffDate.setDate(cutoffDate.getDate() - 45);
+  const cutoffStr = getKeralaDateString(cutoffDate);
 
-  const students = studentsData || [];
+  // Run all queries in parallel
+  const [
+    studentsRes,
+    calendarRes,
+    schedulesRes,
+    recordsRes,
+    unlocksRes,
+    specialRes,
+    specialClassStatusRes,
+    specialRecordsRes,
+  ] = await Promise.all([
+    supabase
+      .from('students')
+      .select('cicno, name, class, batch, number')
+      .order('cicno', { ascending: true }),
+    supabase
+      .from('wafy_calendar')
+      .select('month_name, day, status')
+      .in('status', ['leave', 'wafy-leave']),
+    supabase
+      .from('day_attendance_schedules')
+      .select('*')
+      .gte('date', cutoffStr),
+    supabase
+      .from('day_attendance_records')
+      .select('*')
+      .gte('date', cutoffStr)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('day_attendance_class_unlocks')
+      .select('*')
+      .gte('date', cutoffStr),
+    supabase
+      .from('special_attendances')
+      .select('*')
+      .order('date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(30),
+    supabase
+      .from('special_attendance_class_status')
+      .select('*')
+      .limit(400),
+    supabase
+      .from('special_attendance_records')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(2000),
+  ]);
 
-  // 2. Fetch Wafy calendar exceptions
-  const { data: calendarExceptions } = await supabase
-    .from('wafy_calendar')
-    .select('month_name, day, status');
-
+  const students = studentsRes.data || [];
   const exceptionsMap = new Set<string>();
-  (calendarExceptions || []).forEach(e => {
-    if (e.status === 'leave' || e.status === 'wafy-leave') {
-      exceptionsMap.add(`${e.month_name}_${e.day}`);
-    }
+  (calendarRes.data || []).forEach(e => {
+    exceptionsMap.add(`${e.month_name}_${e.day}`);
   });
-
-  // 3. Fetch all custom Day Attendance Schedules
-  const { data: schedulesData } = await supabase
-    .from('day_attendance_schedules')
-    .select('*');
-
-  const schedules = schedulesData || [];
-
-  // 4. Fetch recent Day Attendance Records
-  const { data: recordsData } = await supabase
-    .from('day_attendance_records')
-    .select('*')
-    .order('created_at', { ascending: false });
-
-  const dayRecords = recordsData || [];
-
-  // 5. Fetch Day Attendance Unlocks
-  const { data: unlocksData } = await supabase
-    .from('day_attendance_class_unlocks')
-    .select('*');
-
-  const dayUnlocks = unlocksData || [];
-
-  // 6. Fetch Special Attendances
-  const { data: specialData } = await supabase
-    .from('special_attendances')
-    .select('*')
-    .order('date', { ascending: false })
-    .order('created_at', { ascending: false });
-
-  const specialAttendances = specialData || [];
-
-  // 7. Fetch Special Attendance Class Statuses
-  const { data: specialClassStatusData } = await supabase
-    .from('special_attendance_class_status')
-    .select('*');
-
-  const specialClassStatuses = specialClassStatusData || [];
-
-  // 8. Fetch Special Attendance Records
-  const { data: specialRecordsData } = await supabase
-    .from('special_attendance_records')
-    .select('*');
-
-  const specialRecords = specialRecordsData || [];
+  const schedules = schedulesRes.data || [];
+  const dayRecords = recordsRes.data || [];
+  const dayUnlocks = unlocksRes.data || [];
+  const specialAttendances = specialRes.data || [];
+  const specialClassStatuses = specialClassStatusRes.data || [];
+  const specialRecords = specialRecordsRes.data || [];
 
   return (
     <CollegeLeaderAttendanceClient

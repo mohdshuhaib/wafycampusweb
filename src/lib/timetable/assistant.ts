@@ -37,11 +37,22 @@ export type ConsecutiveSolution = {
   reason: string;
 };
 
+export type SubjectReductionFix = {
+  subjectId: string;
+  code: string;
+  short: string;
+  classes: string;
+  currentPeriodWeek: number;
+  suggestedPeriodWeek: number;
+  missingCount: number;
+};
+
 export type AssistantReport = {
   scarceSlots: BottleneckSlot[];
   unavailableFixes: UnavailableFix[];
   emptySlotSolutions: EmptySlotSolution[];
   consecutiveSolutions: ConsecutiveSolution[];
+  subjectReductionFixes: SubjectReductionFix[];
   consecutiveCount: number;
   period8BookCount: number;
   maxExceededCount: number;
@@ -247,11 +258,50 @@ export function analyzeScheduleForAssistant(
   const period8BookCount = issues.filter((i) => i.type === 'period8_book').length;
   const maxExceededCount = issues.filter((i) => i.type === 'max_exceeded').length;
 
+  // Check active subjects in this sem whose scheduled count < period_week
+  const subjectReductionFixes: SubjectReductionFix[] = [];
+  for (const s of subjects) {
+    if (s.sem !== sem || s.status !== 'active') continue;
+    const targets = getSubjectTargetClasses(s, allClasses);
+    if (targets.length === 0) continue;
+    let scheduled = 0;
+    if (isFlexibleComSubject(s) && targets.length > 1) {
+      let totalCells = 0;
+      for (const d of daysOrder) {
+        for (const p of PERIOD_NUMBERS) {
+          const sk = `${d}-${p}`;
+          for (const cls of targets) {
+            if (grid[sk]?.[cls]?.subjectCode === s.code) totalCells++;
+          }
+        }
+      }
+      scheduled = Math.floor(totalCells / targets.length);
+    } else {
+      for (const d of daysOrder) {
+        for (const p of PERIOD_NUMBERS) {
+          const sk = `${d}-${p}`;
+          if (grid[sk]?.[targets[0]]?.subjectCode === s.code) scheduled++;
+        }
+      }
+    }
+    if (scheduled < s.period_week) {
+      subjectReductionFixes.push({
+        subjectId: s.id,
+        code: s.code,
+        short: s.short,
+        classes: s.classes,
+        currentPeriodWeek: s.period_week,
+        suggestedPeriodWeek: Math.max(1, scheduled),
+        missingCount: s.period_week - scheduled,
+      });
+    }
+  }
+
   let summary = '';
-  if (issues.length === 0) {
+  if (issues.length === 0 && subjectReductionFixes.length === 0) {
     summary = `Your ${sem} timetable has zero clashes and zero warnings.`;
   } else {
-    summary = `Found ${issues.length} issue(s) in ${sem}. Use the 1-click fixes and criteria recommendations below to resolve them.`;
+    summary = `Found ${issues.length} issue(s) and ${subjectReductionFixes.length} unplaced subject(s) in ${sem}. Use the 1-click fixes below (mark Usthad YES, swap periods, or lower subject Period/Week).`;
   }
 
   return {
@@ -259,6 +309,7 @@ export function analyzeScheduleForAssistant(
     unavailableFixes,
     emptySlotSolutions,
     consecutiveSolutions,
+    subjectReductionFixes,
     consecutiveCount,
     period8BookCount,
     maxExceededCount,

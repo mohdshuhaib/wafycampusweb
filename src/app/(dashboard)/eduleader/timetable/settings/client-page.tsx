@@ -132,6 +132,7 @@ export default function TimetableSettingsClient({
           classes={classes}
           onTimetablesChange={setTimetables}
           onUsthadsChange={setUsthads}
+          onSubjectsChange={setSubjects}
         />
       )}
     </div>

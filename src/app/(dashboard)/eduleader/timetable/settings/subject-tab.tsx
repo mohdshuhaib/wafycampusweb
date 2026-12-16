@@ -41,6 +41,7 @@ export default function SubjectTab({
   const [filterClass, setFilterClass] = useState<string>('ALL');
   const [filterType, setFilterType] = useState<string>('ALL');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  const [workloadSem, setWorkloadSem] = useState<'SEM-1' | 'SEM-2'>('SEM-2');
 
   const [editing, setEditing] = useState<Partial<Subject> | null>(null);
   const [selectedClasses, setSelectedClasses] = useState<string[]>([]);
@@ -100,6 +101,54 @@ export default function SubjectTab({
     filterType,
     filterStatus,
   ]);
+
+  const usthadWorkloadRows = useMemo(() => {
+    const activeSemSubjects = subjects.filter(
+      (s) => s.sem === workloadSem && s.status === 'active'
+    );
+
+    return usthads.map((u) => {
+      const availablePeriods = Object.values(u.availability || {}).filter(
+        Boolean
+      ).length;
+
+      const assigned: {
+        code: string;
+        short: string;
+        classes: string;
+        periods: number;
+      }[] = [];
+      let requiredPeriods = 0;
+
+      for (const s of activeSemSubjects) {
+        const allocs = parseTeacherShort(s.teacher_short, s.period_week);
+        const match = allocs.find(
+          (a) => a.code === u.code || (u.code === 'RIS' && a.code === 'UNQ')
+        );
+        if (!match) continue;
+        const cnt =
+          match.count > 0
+            ? match.count
+            : Math.ceil(s.period_week / Math.max(1, allocs.length));
+        requiredPeriods += cnt;
+        assigned.push({
+          code: s.code,
+          short: s.short,
+          classes: s.classes === 'COM' ? `COM (${s.year})` : s.classes,
+          periods: cnt,
+        });
+      }
+
+      const diff = availablePeriods - requiredPeriods;
+      return {
+        usthad: u,
+        availablePeriods,
+        requiredPeriods,
+        diff,
+        assigned,
+      };
+    });
+  }, [usthads, subjects, workloadSem]);
 
   const openAdd = () => {
     setIsNew(true);
@@ -870,6 +919,125 @@ export default function SubjectTab({
           </div>
         </div>
       )}
+
+      {/* Usthad Period Workload & Availability Report */}
+      <div className="bg-card border border-border rounded-lg shadow-xs overflow-hidden mt-6">
+        <div className="px-4 py-3 bg-muted/60 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-foreground">
+              Usthad Period Workload &amp; Availability Report ({workloadSem})
+            </h3>
+            <p className="text-[11px] text-muted-foreground">
+              Compares each Usthad&apos;s available YES periods per week against
+              total active subject periods assigned.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 bg-background p-1 rounded-md border border-border">
+            {(['SEM-1', 'SEM-2'] as const).map((s) => (
+              <button
+                key={s}
+                onClick={() => setWorkloadSem(s)}
+                className={`px-3 py-1 rounded text-xs font-semibold transition-colors ${
+                  workloadSem === s
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-xs">
+            <thead className="bg-muted">
+              <tr>
+                <th className="border border-border px-2.5 py-2 text-center font-bold w-16">
+                  Code
+                </th>
+                <th className="border border-border px-2.5 py-2 text-left font-bold min-w-[180px]">
+                  Usthad Name
+                </th>
+                <th className="border border-border px-2 py-2 text-center font-bold">
+                  Available / Wk
+                </th>
+                <th className="border border-border px-2 py-2 text-center font-bold">
+                  Required / Wk
+                </th>
+                <th className="border border-border px-2.5 py-2 text-center font-bold">
+                  Status
+                </th>
+                <th className="border border-border px-2.5 py-2 text-left font-bold">
+                  Assigned Subjects &amp; Classes
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {usthadWorkloadRows.map((row) => (
+                <tr key={row.usthad.id} className="hover:bg-muted/20">
+                  <td className="border border-border px-2 py-2 text-center font-bold text-primary">
+                    {row.usthad.code}
+                  </td>
+                  <td className="border border-border px-2.5 py-2 font-medium">
+                    {row.usthad.name}
+                    {row.usthad.max_per_day !== null && (
+                      <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                        Max {row.usthad.max_per_day}/day
+                      </span>
+                    )}
+                  </td>
+                  <td className="border border-border px-2 py-2 text-center font-bold">
+                    {row.availablePeriods}
+                  </td>
+                  <td className="border border-border px-2 py-2 text-center font-bold">
+                    {row.requiredPeriods}
+                  </td>
+                  <td className="border border-border px-2.5 py-2 text-center whitespace-nowrap">
+                    {row.diff > 0 ? (
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
+                        Extra +{row.diff} periods
+                      </span>
+                    ) : row.diff === 0 ? (
+                      <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 font-bold text-[11px]">
+                        Exact (0)
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 font-bold text-[11px]">
+                        Needs {Math.abs(row.diff)} more
+                      </span>
+                    )}
+                  </td>
+                  <td className="border border-border px-2.5 py-2">
+                    {row.assigned.length === 0 ? (
+                      <span className="text-muted-foreground">—</span>
+                    ) : (
+                      <div className="flex flex-wrap gap-1">
+                        {row.assigned.map((a) => (
+                          <span
+                            key={a.code}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-muted border border-border text-[11px]"
+                          >
+                            <span className="font-mono font-bold text-primary">
+                              {a.code}
+                            </span>
+                            <span dir="rtl" className="font-tajawal font-bold">
+                              ({a.short})
+                            </span>
+                            <span className="text-muted-foreground">
+                              [{a.classes}: {a.periods}/wk]
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }

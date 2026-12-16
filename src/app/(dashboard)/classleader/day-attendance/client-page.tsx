@@ -169,7 +169,7 @@ export default function ClassLeaderDayAttendanceClient({
 
   // Determine current portal window state
   const startTime = schedule ? schedule.start_time : '07:00:00';
-  const endTime = schedule ? schedule.end_time : '07:05:00';
+  const endTime = schedule ? schedule.end_time : '07:06:00';
 
   const windowCheck = useMemo(() => {
     return isWithinTimeWindow(currentTime, startTime, endTime);
@@ -520,7 +520,7 @@ export default function ClassLeaderDayAttendanceClient({
                             : 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/30'
                         }`}
                       >
-                        <option value="present">Present (Default)</option>
+                        <option value="present">Present</option>
                         <option value="late">Late</option>
                         <option value="medical">Medical</option>
                         <option value="leave">Leave</option>

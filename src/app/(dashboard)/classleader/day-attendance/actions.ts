@@ -53,7 +53,7 @@ export async function submitClassDayAttendance({
         .single();
 
       const startTime = scheduleRow ? scheduleRow.start_time : '07:00:00';
-      const endTime = scheduleRow ? scheduleRow.end_time : '07:05:00';
+      const endTime = scheduleRow ? scheduleRow.end_time : '07:06:00';
 
       const windowCheck = isWithinTimeWindow(currentKeralaTime, startTime, endTime);
 

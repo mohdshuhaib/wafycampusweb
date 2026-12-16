@@ -37,7 +37,7 @@ import {
   TimetableRecord,
   Usthad,
 } from '@/lib/timetable/types';
-import { saveTimetable, upsertUsthad } from '../actions';
+import { saveTimetable, upsertSubject, upsertUsthad } from '../actions';
 import { useToast } from '@/components/ui/toast-provider';
 
 type Props = {
@@ -48,6 +48,7 @@ type Props = {
   classes: string[];
   onTimetablesChange: (t: TimetableRecord[]) => void;
   onUsthadsChange: (u: Usthad[]) => void;
+  onSubjectsChange: (s: Subject[]) => void;
 };
 
 function createEmptyGrid(daysOrder: DayCode[], allClasses: string[]): TimetableGrid {
@@ -70,6 +71,7 @@ export default function CreationTab({
   classes,
   onTimetablesChange,
   onUsthadsChange,
+  onSubjectsChange,
 }: Props) {
   const toast = useToast();
   const showToast = (msg: string, type: 'success' | 'error') =>
@@ -179,7 +181,7 @@ export default function CreationTab({
     setArranging(true);
     setArrangeProgress({
       attempt: 0,
-      total: 6,
+      total: 15,
       unplaced: 0,
       errors: 0,
       warnings: 0,
@@ -193,7 +195,7 @@ export default function CreationTab({
         sem,
         allClasses: orderedClasses,
         seed: Date.now() + nextOption * 1337,
-        attempts: 6,
+        attempts: 15,
         onProgress: (attempt, total, best) => {
           setArrangeProgress({
             attempt,
@@ -1029,6 +1031,41 @@ export default function CreationTab({
           );
         };
 
+        const handleLowerSubjectPeriods = async (
+          subjectId: string,
+          newPeriodWeek: number
+        ) => {
+          const s = subjects.find((x) => x.id === subjectId);
+          if (!s) return;
+          const k = `subj::${subjectId}`;
+          setFixingKey(k);
+          const res = await upsertSubject({
+            id: s.id,
+            code: s.code,
+            name: s.name,
+            short: s.short,
+            classes: s.classes,
+            year: s.year,
+            sem: s.sem,
+            period_week: newPeriodWeek,
+            teacher_short: s.teacher_short,
+            type: s.type,
+            status: s.status,
+          });
+          setFixingKey(null);
+          if (res.success && res.data) {
+            onSubjectsChange(
+              subjects.map((x) => (x.id === res.data!.id ? res.data! : x))
+            );
+            showToast(
+              `Updated ${s.code} to ${newPeriodWeek} periods/week.`,
+              'success'
+            );
+          } else {
+            showToast(res.error || 'Failed to update subject', 'error');
+          }
+        };
+
         return (
           <div
             className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
@@ -1057,6 +1094,53 @@ export default function CreationTab({
                 <div className="p-3 rounded-lg bg-sky-500/10 border border-sky-500/30 text-foreground leading-relaxed">
                   {report.summary}
                 </div>
+
+                {report.subjectReductionFixes.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h4 className="font-bold uppercase tracking-wider text-muted-foreground">
+                      Subject Period Adjustments (Lower P/Wk to Fix Unplaced)
+                    </h4>
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                      {report.subjectReductionFixes.map((fix) => {
+                        const k = `subj::${fix.subjectId}`;
+                        return (
+                          <div
+                            key={k}
+                            className="flex items-center justify-between gap-2 p-2.5 rounded border border-rose-500/30 bg-rose-500/5"
+                          >
+                            <div>
+                              <span className="font-mono font-bold text-primary">
+                                {fix.code}
+                              </span>{' '}
+                              <span dir="rtl" className="font-tajawal font-bold">
+                                ({fix.short})
+                              </span>{' '}
+                              <span className="text-muted-foreground">
+                                • {fix.classes} • Missing {fix.missingCount}{' '}
+                                period(s) ({fix.currentPeriodWeek} →{' '}
+                                {fix.suggestedPeriodWeek}/wk)
+                              </span>
+                            </div>
+                            <button
+                              onClick={() =>
+                                handleLowerSubjectPeriods(
+                                  fix.subjectId,
+                                  fix.suggestedPeriodWeek
+                                )
+                              }
+                              disabled={fixingKey === k}
+                              className="px-2.5 py-1 rounded bg-primary text-primary-foreground font-semibold whitespace-nowrap disabled:opacity-50"
+                            >
+                              {fixingKey === k
+                                ? 'Saving...'
+                                : `Lower to ${fix.suggestedPeriodWeek}/wk`}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {report.scarceSlots.length > 0 && (
                   <div className="space-y-1.5">

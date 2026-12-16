@@ -97,7 +97,7 @@ export default async function CollegeLeaderDashboard() {
         </h2>
         <div className="p-4 bg-muted/40 rounded-md border border-border text-center">
           <p className="text-sm text-foreground">
-            Today ({latestDate ? new Date(latestDate.date).toLocaleDateString() : 'N/A'}): <span className="font-semibold text-primary">{todayCleaned}</span> out of <span className="font-semibold text-primary">{todayTotal}</span> places have been cleaned.
+            Today ({latestDate ? new Date(latestDate.date).toLocaleDateString('en-GB') : 'N/A'}): <span className="font-semibold text-primary">{todayCleaned}</span> out of <span className="font-semibold text-primary">{todayTotal}</span> places have been cleaned.
           </p>
         </div>
       </div>

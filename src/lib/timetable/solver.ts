@@ -205,10 +205,20 @@ function solveWithAnnealing(
     const candidates: number[] = [];
     for (let s = 0; s < totalSlots; s++) {
       if (!isSlotOpenForTask(s, task)) continue;
-      // STRICT: Never place a task in a slot where its Usthad is marked NO
+      // STRICT: Never place a task in a slot where its Usthad is marked NO or already clashing
       if (task.teacherCode) {
         const u = getUsthad(task.teacherCode);
         if (u && u.availability[slotKeys[s]] === false) continue;
+        if (task.teacherCode !== 'RIS' && task.teacherCode !== 'UNQ') {
+          let clash = false;
+          for (const c of allClasses) {
+            if (occ[s][c]?.teacherCode === task.teacherCode) {
+              clash = true;
+              break;
+            }
+          }
+          if (clash) continue;
+        }
       }
       candidates.push(s);
     }
@@ -221,7 +231,20 @@ function solveWithAnnealing(
       const period = (s % 8) + 1;
       let sc = rng() * 2;
       if (period === 8 && task.subject.type === 'book') sc += 300;
-      if (task.subject.type === 'paper' && period === 8) sc -= 10;
+      if (task.subject.type === 'paper' && period === 8) {
+        // Count how many times this subject is already in Period 8 for its target classes
+        let maxP8SoFar = 0;
+        for (const c of task.targetClasses) {
+          let cCnt = 0;
+          for (let d = 0; d < numDays; d++) {
+            if (occ[d * 8 + 7][c]?.subject.code === task.subject.code) cCnt++;
+          }
+          if (cCnt > maxP8SoFar) maxP8SoFar = cCnt;
+        }
+        if (maxP8SoFar >= 2) sc += 2000;
+        else if (maxP8SoFar === 1) sc += 150;
+        else sc -= 10;
+      }
 
       // Smart scarcity routing:
       const isMulti = task.targetClasses.length > 1;
@@ -344,6 +367,23 @@ function solveWithAnnealing(
       }
     }
 
+    // Period 8 diversity: avoid putting the exact same paper subject in Period 8 every day of the week
+    for (const c of allClasses) {
+      const p8Counts = new Map<string, number>();
+      for (let d = 0; d < numDays; d++) {
+        const t8 = occ[d * 8 + 7][c];
+        if (!t8) continue;
+        p8Counts.set(t8.subject.code, (p8Counts.get(t8.subject.code) || 0) + 1);
+      }
+      for (const [, cnt] of p8Counts.entries()) {
+        if (cnt > 2) {
+          cost += (cnt - 2) * 1500;
+        } else if (cnt === 2) {
+          cost += 80;
+        }
+      }
+    }
+
     return cost;
   };
 
@@ -356,6 +396,24 @@ function solveWithAnnealing(
   const startTemp = 450;
   const endTemp = 0.5;
 
+  const isTeacherAvailableAt = (t: Task, s: number): boolean => {
+    if (!t.teacherCode) return true;
+    const u = getUsthad(t.teacherCode);
+    if (u && u.availability[slotKeys[s]] === false) return false;
+    return true;
+  };
+
+  const isTeacherFreeAt = (t: Task, s: number, ignoreId?: number): boolean => {
+    if (!t.teacherCode || t.teacherCode === 'RIS' || t.teacherCode === 'UNQ') return true;
+    for (const c of allClasses) {
+      const other = occ[s][c];
+      if (other && other.id !== t.id && other.id !== ignoreId && other.teacherCode === t.teacherCode) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   for (let iter = 0; iter < maxIterations; iter++) {
     if (bestCost === 0) break;
 
@@ -367,8 +425,11 @@ function solveWithAnnealing(
     const newSlot = Math.floor(rng() * totalSlots);
     if (oldSlot === newSlot) continue;
 
+    // HARD GUARD: Never move any task into a slot where its Usthad is NO or already clashing
+    if (!isTeacherAvailableAt(task, newSlot)) continue;
+
     // Move type 1: Move task to an empty slot
-    if (isSlotOpenForTask(newSlot, task)) {
+    if (isSlotOpenForTask(newSlot, task) && isTeacherFreeAt(task, newSlot)) {
       unassignTask(task);
       assignTask(task, newSlot);
 
@@ -396,7 +457,10 @@ function solveWithAnnealing(
       occupant &&
       occupant.id !== task.id &&
       occupant.groupKey === task.groupKey &&
-      oldSlot !== -1
+      oldSlot !== -1 &&
+      isTeacherAvailableAt(occupant, oldSlot) &&
+      isTeacherFreeAt(task, newSlot, occupant.id) &&
+      isTeacherFreeAt(occupant, oldSlot, task.id)
     ) {
       unassignTask(task);
       unassignTask(occupant);
@@ -423,7 +487,7 @@ function solveWithAnnealing(
     }
 
     // Move type 3: If task is unplaced or multi-class, try displacing single-class occupants if there are open slots for them
-    if (task.targetClasses.length > 1 || oldSlot === -1) {
+    if ((task.targetClasses.length > 1 || oldSlot === -1) && isTeacherFreeAt(task, newSlot)) {
       const displaced: { t: Task; s: number }[] = [];
       let canDisplace = true;
       for (const c of task.targetClasses) {
@@ -445,13 +509,21 @@ function solveWithAnnealing(
         const placedDisplaced: Task[] = [];
         let allRehomed = true;
         for (const d of displaced) {
-          if (oldSlot !== -1 && isSlotOpenForTask(oldSlot, d.t)) {
+          if (
+            oldSlot !== -1 &&
+            isSlotOpenForTask(oldSlot, d.t) &&
+            isTeacherAvailableAt(d.t, oldSlot)
+          ) {
             assignTask(d.t, oldSlot);
             placedDisplaced.push(d.t);
           } else {
             let found = -1;
             for (let s = 0; s < totalSlots; s++) {
-              if (isSlotOpenForTask(s, d.t)) {
+              if (
+                isSlotOpenForTask(s, d.t) &&
+                isTeacherAvailableAt(d.t, s) &&
+                isTeacherFreeAt(d.t, s)
+              ) {
                 found = s;
                 break;
               }
@@ -532,23 +604,27 @@ function solveWithAnnealing(
     return true;
   };
 
-  // Augmenting-Path Rescue Pass: place any remaining unplaced task by moving 1-2 blockers to open clean slots
-  const stillUnplaced = tasks.filter((t) => t.slotIdx === -1);
-  for (const t of stillUnplaced) {
-    let rescued = false;
-    // Try slots ordered by paper/book preference
-    const candidateSlots = shuffle(
-      Array.from({ length: totalSlots }, (_, idx) => idx),
-      rng
-    ).sort((a, b) => {
-      const pa = (a % 8) + 1;
-      const pb = (b % 8) + 1;
-      if (t.subject.type === 'book') {
-        if (pa === 8 && pb !== 8) return 1;
-        if (pb === 8 && pa !== 8) return -1;
-      }
-      return 0;
-    });
+  // Augmenting-Path Rescue Pass (iterative rounds so cascading rescues unlock new slots)
+  for (let rescueRound = 0; rescueRound < 4; rescueRound++) {
+    const stillUnplaced = tasks.filter((t) => t.slotIdx === -1);
+    if (stillUnplaced.length === 0) break;
+    let rescuedAny = false;
+
+    for (const t of stillUnplaced) {
+      let rescued = false;
+      // Try slots ordered by paper/book preference
+      const candidateSlots = shuffle(
+        Array.from({ length: totalSlots }, (_, idx) => idx),
+        rng
+      ).sort((a, b) => {
+        const pa = (a % 8) + 1;
+        const pb = (b % 8) + 1;
+        if (t.subject.type === 'book') {
+          if (pa === 8 && pb !== 8) return 1;
+          if (pb === 8 && pa !== 8) return -1;
+        }
+        return 0;
+      });
 
     // 1. Direct clean open slot
     for (const s of candidateSlots) {
@@ -653,39 +729,19 @@ function solveWithAnnealing(
         assignTask(b, bOld);
       }
     }
+    if (rescued) rescuedAny = true;
+  }
+  if (!rescuedAny) break;
   }
 
-  // Final Guarantee Pass: if any task is STILL unplaced (e.g. a 48-period class whose
-  // teachers have < 48 YES slots), place it in an open non-clashing slot so no subject
-  // is ever left below its weekly period count.
+  // Final Guarantee Pass: only place remaining tasks if a strictly clean (YES-available,
+  // non-clashing, within max_per_day) open slot exists. Never force an unavailable Usthad.
   const finalUnplaced = tasks.filter((t) => t.slotIdx === -1);
   for (const t of finalUnplaced) {
-    let placed = false;
-    // Prefer open slots with no teacher clash
     for (let s = 0; s < totalSlots; s++) {
-      if (!isSlotOpenForTask(s, t)) continue;
-      let clash = false;
-      if (t.teacherCode && t.teacherCode !== 'RIS' && t.teacherCode !== 'UNQ') {
-        for (const c of allClasses) {
-          if (occ[s][c]?.teacherCode === t.teacherCode) {
-            clash = true;
-            break;
-          }
-        }
-      }
-      if (!clash) {
+      if (isSlotOpenForTask(s, t) && isCleanForTask(t, s)) {
         assignTask(t, s);
-        placed = true;
         break;
-      }
-    }
-    // Absolute fallback: any open slot
-    if (!placed) {
-      for (let s = 0; s < totalSlots; s++) {
-        if (isSlotOpenForTask(s, t)) {
-          assignTask(t, s);
-          break;
-        }
       }
     }
   }
@@ -785,7 +841,24 @@ function solveWithAnnealing(
         const pool = eligiblePapers.length > 0 ? eligiblePapers : eligibleBooks;
 
         if (pool.length > 0) {
-          const pick = pool[Math.floor(rng() * pool.length)];
+          // Prefer subjects that appear fewest times in Period 8 (or across the week) for this class
+          const p8CountsForCls = new Map<string, number>();
+          for (const dd of daysOrder) {
+            const c8 = grid[`${dd}-8`]?.[cls];
+            if (c8?.subjectCode) {
+              p8CountsForCls.set(
+                c8.subjectCode,
+                (p8CountsForCls.get(c8.subjectCode) || 0) + 1
+              );
+            }
+          }
+          const sortedPool = [...pool].sort((a, b) => {
+            if (p === 8) {
+              return (p8CountsForCls.get(a.code) || 0) - (p8CountsForCls.get(b.code) || 0);
+            }
+            return 0;
+          });
+          const pick = sortedPool[0];
           const tCode =
             parseTeacherShort(pick.teacher_short, pick.period_week)[0]?.code ||
             '';
@@ -984,7 +1057,7 @@ export async function autoArrangeTimetableAsync({
   sem,
   allClasses = DEFAULT_CLASSES,
   seed = Date.now(),
-  attempts = 6,
+  attempts = 15,
   onProgress,
 }: {
   subjects: Subject[];
@@ -1010,7 +1083,7 @@ export async function autoArrangeTimetableAsync({
       sem,
       allClasses,
       seed + i * 9973,
-      60000
+      100000
     );
 
     const validation = validateTimetableGrid(

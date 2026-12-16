@@ -143,7 +143,7 @@ export default function CollegeLeaderAttendanceClient({
   // Time editing state for upcoming day
   const [editingDayDate, setEditingDayDate] = useState<string | null>(null);
   const [editStartTime, setEditStartTime] = useState('07:00');
-  const [editEndTime, setEditEndTime] = useState('07:05');
+  const [editEndTime, setEditEndTime] = useState('07:06');
   const [isSavingSchedule, setIsSavingSchedule] = useState(false);
 
   // Expanded past day view
@@ -294,7 +294,7 @@ export default function CollegeLeaderAttendanceClient({
         results.push({
           dateStr,
           startTime: existingSchedule ? existingSchedule.start_time : '07:00',
-          endTime: existingSchedule ? existingSchedule.end_time : '07:05'
+          endTime: existingSchedule ? existingSchedule.end_time : '07:06'
         });
       }
       curr.setDate(curr.getDate() + 1);
@@ -312,7 +312,7 @@ export default function CollegeLeaderAttendanceClient({
 
     // Check today: if today's end_time has passed
     const todaySchedule = scheduleMap.get(todayDate);
-    const todayEndTime = todaySchedule ? todaySchedule.end_time : '07:05';
+    const todayEndTime = todaySchedule ? todaySchedule.end_time : '07:06';
     if (currentTime > todayEndTime) {
       datesSet.add(todayDate);
     }
@@ -777,10 +777,10 @@ export default function CollegeLeaderAttendanceClient({
                     <span className="text-muted-foreground font-medium">Quick presets:</span>
                     <button
                       type="button"
-                      onClick={() => { setEditStartTime('07:00'); setEditEndTime('07:05'); }}
+                      onClick={() => { setEditStartTime('07:00'); setEditEndTime('07:06'); }}
                       className="px-2.5 py-1 bg-secondary text-secondary-foreground hover:bg-secondary/80 rounded font-medium cursor-pointer border border-border"
                     >
-                      Default Morning (07:00 – 07:05 AM)
+                      Default Morning (07:00 – 07:06 AM)
                     </button>
                     <button
                       type="button"

@@ -433,7 +433,7 @@ export default function ClassLeaderSpecialAttendanceClient({
                                 : 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/30'
                             }`}
                           >
-                            <option value="present">Present (Default)</option>
+                            <option value="present">Present</option>
                             <option value="not attend">Not Attend</option>
                             <option value="leave">Leave</option>
                             <option value="medical">Medical</option>
