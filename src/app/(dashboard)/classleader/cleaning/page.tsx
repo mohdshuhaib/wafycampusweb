@@ -85,7 +85,7 @@ export default async function ClassCleaningPage() {
   return (
     <ClassCleaningClient 
       dateId={latestDate.id} 
-      dateStr={new Date(latestDate.date).toLocaleDateString()}
+      dateStr={new Date(latestDate.date).toLocaleDateString('en-GB')}
       userClass={userClass}
       students={students || []}
       places={places}

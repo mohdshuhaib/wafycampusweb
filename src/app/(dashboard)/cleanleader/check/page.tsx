@@ -1,55 +1,97 @@
 import { createClient } from '@/utils/supabase/server';
 import { redirect } from 'next/navigation';
+import { getKeralaDateString } from '@/utils/kerala-time';
 import CheckClient from './client-page';
 
 export const revalidate = 0;
 
-export default async function CheckPage() {
+export default async function CheckPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ dateId?: string }>;
+}) {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
   if (!user) redirect('/login');
 
-  const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single();
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', user.id)
+    .single();
   if (!profile || profile.role !== 'cleanleader') redirect('/');
 
-  // 1. Get Latest Date
-  const { data: latestDate } = await supabase.from('cleaning_dates').select('*').order('date', { ascending: false }).limit(1).single();
+  const sp = await searchParams;
+  const todayStr = getKeralaDateString();
+
+  // Fetch available cleaning dates
+  const { data: datesData } = await supabase
+    .from('cleaning_dates')
+    .select('id, date')
+    .order('date', { ascending: false })
+    .limit(30);
+
+  const dates = datesData || [];
+  const todayMatch = dates.find((d) => d.date === todayStr);
+  const pastOrTodayMatch = dates.find((d) => d.date <= todayStr);
+  const currentDateId =
+    sp.dateId ||
+    todayMatch?.id ||
+    pastOrTodayMatch?.id ||
+    (dates.length > 0 ? dates[0].id : '');
+  const currentDate = dates.find((d) => d.id === currentDateId) || null;
 
   let placesData: any[] = [];
-  
-  if (latestDate) {
-    // 2. Get assignments mapped to places
+
+  if (currentDate) {
     const { data: assignments } = await supabase
       .from('student_cleaning_assignments')
-      .select('id, place_id, is_cleaned, student_cicno, students(name, class)')
-      .eq('date_id', latestDate.id);
+      .select(
+        'id, place_id, is_cleaned, cleaning_status, requested_at, student_cicno, students(name, class)'
+      )
+      .eq('date_id', currentDate.id);
 
-    const placeIds = Array.from(new Set(assignments?.map(a => a.place_id) || []));
-    
+    const placeIds = Array.from(
+      new Set(assignments?.map((a) => a.place_id) || [])
+    );
+
     if (placeIds.length > 0) {
-      const { data: places } = await supabase.from('cleaning_places').select('id, name, block, floor').in('id', placeIds);
-      
+      const { data: places } = await supabase
+        .from('cleaning_places')
+        .select('id, name, block, floor')
+        .in('id', placeIds);
+
       if (places && assignments) {
-        placesData = places.map(p => {
-          const pAssigns = assignments.filter(a => a.place_id === p.id);
-          const mappedAssignments = pAssigns.map(a => {
-            const studentObj = Array.isArray(a.students) ? a.students[0] : a.students;
+        placesData = places.map((p) => {
+          const pAssigns = assignments.filter((a) => a.place_id === p.id);
+          const mappedAssignments = pAssigns.map((a: any) => {
+            const studentObj = Array.isArray(a.students)
+              ? a.students[0]
+              : a.students;
+            const cStatus =
+              a.cleaning_status || (a.is_cleaned ? 'accepted' : 'pending');
             return {
               id: a.id,
               student_cicno: a.student_cicno,
-              is_cleaned: !!a.is_cleaned,
+              is_cleaned: cStatus === 'accepted',
+              cleaning_status: cStatus,
+              requested_at: a.requested_at || null,
               students: {
                 name: studentObj?.name || 'Unknown',
-                class: studentObj?.class || 'Unknown'
-              }
+                class: studentObj?.class || 'Unknown',
+              },
             };
           });
           const assignedCount = mappedAssignments.length;
-          const cleanedCount = mappedAssignments.filter(a => a.is_cleaned).length;
-          const isFullCleaned = assignedCount > 0 && cleanedCount === assignedCount;
-          const isPartiallyCleaned = cleanedCount > 0 && cleanedCount < assignedCount;
-          
+          const acceptedCount = mappedAssignments.filter(
+            (a) => a.cleaning_status === 'accepted'
+          ).length;
+          const isFullCleaned =
+            assignedCount > 0 && acceptedCount === assignedCount;
+
           return {
             id: p.id,
             name: p.name,
@@ -57,10 +99,9 @@ export default async function CheckPage() {
             floor: p.floor,
             assignments: mappedAssignments,
             assignedCount,
-            cleanedCount,
+            cleanedCount: acceptedCount,
             isFullCleaned,
-            isPartiallyCleaned,
-            cleaned: isFullCleaned
+            cleaned: isFullCleaned,
           };
         });
       }
@@ -68,10 +109,15 @@ export default async function CheckPage() {
   }
 
   return (
-    <CheckClient 
-      placesData={placesData} 
-      dateId={latestDate?.id || ''} 
-      dateStr={latestDate ? new Date(latestDate.date).toLocaleDateString() : ''} 
+    <CheckClient
+      placesData={placesData}
+      dates={dates}
+      dateId={currentDate?.id || ''}
+      dateStr={
+        currentDate
+          ? new Date(currentDate.date).toLocaleDateString('en-GB')
+          : ''
+      }
     />
   );
 }
